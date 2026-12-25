@@ -1,0 +1,63 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build output
+build/
+dist/
+
+# Databases and their journals
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite-*
+*.sqlite3-*
+
+# Logs and environment
+*.log
+*.log.*
+.env
+.env.*
+
+# Local Hermit / Reticulum profiles. These contain private keys and history.
+# Patterns are anchored or specific so that source files are never excluded.
+/data/
+/profiles/
+/.hermit*/
+/.reticulum/
+/identity/
+/reticulum/
+/lxmf/
+*.identity
+*.ratchets
+*.pem
+*.key
+known_destinations*
+profile.lock
+
+# IDE and OS files
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Shortcuts contain absolute paths of one computer
+*.lnk
+
+# Protected credentials of private networks, and backups made before a migration
+credentials/
+*.credential
+*.db.backup*
+*.db.v*.bak

@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hermit-messenger"
+version = "0.1.0a1"
+description = "Decentralized, offline-first desktop messenger built on Reticulum and LXMF."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+# The licence is a pending decision of the project owner. See README.md.
+dependencies = [
+    # The networking layer relies on verified behaviour of these minor versions
+    # (see src/hermit/network/rns_compat.py). Re-check it before raising them.
+    "rns>=1.6.2,<1.7",
+    "lxmf>=1.3.2,<1.4",
+    "PySide6-Essentials>=6.12,<6.13",
+    "platformdirs>=4.3,<5",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9,<10",
+    "pytest-qt>=4.5,<5",
+    "pytest-xdist>=3.8,<4",
+    "ruff>=0.17,<0.18",
+    "pyinstaller>=6.22,<7",
+]
+
+[project.gui-scripts]
+hermit = "hermit.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+hermit = [
+    "resources/styles/*.qss",
+    "resources/icons/*.svg",
+    "resources/brand/*",
+    "resources/brand/splash/*",
+    "resources/brand/splash/masks/*",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+pythonpath = ["tests"]
+qt_api = "pyside6"
+markers = [
+    "network: starts real Reticulum processes on the loopback interface",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests", "tools"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "BLE", "S110", "S112", "S608", "T20"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # Cyrillic and typographic characters are intentional.
+
+[tool.ruff.lint.per-file-ignores]
+"tools/*" = ["T20"]
+"tests/integration/*" = ["T20"]

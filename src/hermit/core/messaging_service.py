@@ -1,0 +1,229 @@
+"""Sending, receiving and reading messages."""
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+
+from hermit.core.errors import ValidationError
+from hermit.core.events import (
+    ConversationsChanged,
+    Event,
+    InvalidMessageRejected,
+    MessageAdded,
+    MessageUpdated,
+    QuarantineChanged,
+)
+from hermit.core.outbound_worker import OutboundTimings, OutboundWorker
+from hermit.core.transport import MessageTransport, RouteInfo
+from hermit.models.contact import ContactState
+from hermit.models.message import Conversation, IncomingMessage, Message, SignatureState
+from hermit.storage.database import Database
+from hermit.storage.repositories import (
+    ContactRepository,
+    MessageRepository,
+    QuarantineRepository,
+)
+from hermit.utils.validation import short_address, validate_message_text
+
+log = logging.getLogger(__name__)
+
+NOT_SENT_BEFORE_EXIT = "Hermit was closed before this message was sent."
+UNKNOWN_AFTER_EXIT = "Hermit was closed before the delivery was confirmed."
+
+# Limits that stop strangers from filling the database.
+MAX_REQUESTS = 200
+MAX_QUARANTINED = 200
+MAX_QUARANTINED_PER_SOURCE = 20
+QUARANTINE_SECONDS = 30 * 24 * 60 * 60
+
+
+class MessagingService:
+    def __init__(
+        self,
+        database: Database,
+        contacts: ContactRepository,
+        messages: MessageRepository,
+        quarantine: QuarantineRepository,
+        publish: Callable[[Event], None],
+        timings: OutboundTimings | None = None,
+    ) -> None:
+        self._db = database
+        self._contacts = contacts
+        self._messages = messages
+        self._quarantine = quarantine
+        self._publish = publish
+        self._transport: MessageTransport | None = None
+        self._incoming_lock = threading.Lock()
+        self._outbound = OutboundWorker(messages, publish, timings)
+
+    # --- Lifecycle ----------------------------------------------------------------------------
+
+    def start(self) -> None:
+        """Repair states left by the previous session and start the outbound worker."""
+        repaired = self._messages.resolve_interrupted(NOT_SENT_BEFORE_EXIT, UNKNOWN_AFTER_EXIT)
+        if repaired:
+            log.info("%d unfinished messages of the previous session were updated", repaired)
+        self._quarantine.remove_older_than(time.time() - QUARANTINE_SECONDS)
+        self._outbound.start()
+
+    def attach(self, transport: MessageTransport) -> None:
+        """Connect the running network. Waiting messages continue from here."""
+        self._transport = transport
+        self._outbound.attach(transport)
+        for source in self._quarantine.sources():
+            self._recheck_quarantine(source)
+            if self._quarantine.count(source):
+                transport.request_path(source)
+
+    def detach(self) -> None:
+        """Called before the network stops."""
+        self._outbound.detach()
+
+    def stop(self) -> None:
+        self._outbound.stop()
+
+    # --- Outgoing -------------------------------------------------------------------------------
+
+    def send(self, peer_address: str, text: str) -> Message:
+        """Store a message and queue it. Returns at once; progress arrives as events."""
+        content = validate_message_text(text)
+        self._require_contact(peer_address)
+        message = self._messages.add_outgoing(peer_address, content, time.time())
+        self._publish(MessageAdded(message))
+        self._publish(ConversationsChanged())
+        self._outbound.enqueue(message)
+        return message
+
+    def retry(self, message_id: int) -> bool:
+        """Send a failed or uncertain message again with the same protocol id."""
+        message = self._messages.get(message_id)
+        if message is None:
+            return False
+        self._require_contact(message.peer_address)
+        message = self._messages.restart(message_id)
+        if message is None:
+            return False
+        self._publish(MessageUpdated(message))
+        self._outbound.enqueue(message)
+        return True
+
+    def _require_contact(self, address: str) -> None:
+        contact = self._contacts.by_address(address)
+        if contact is None or contact.state is not ContactState.ACCEPTED:
+            raise ValidationError("Add this address to your contacts before you reply.")
+
+    # --- Incoming (called on network threads) ------------------------------------------------
+
+    def handle_incoming(self, incoming: IncomingMessage) -> None:
+        """Store an incoming message before returning.
+
+        LXMF has already confirmed the delivery to the sender at this point, so the message
+        is written synchronously instead of being queued in memory.
+        """
+        if incoming.signature is SignatureState.INVALID:
+            log.warning("Discarded a message with an invalid signature")
+            self._publish(InvalidMessageRejected())
+        elif incoming.signature is SignatureState.SOURCE_UNKNOWN:
+            self._hold_back(incoming)
+        else:
+            with self._incoming_lock:
+                self._store(incoming, time.time())
+
+    def handle_announce(self, address: str) -> None:
+        """An identity became known or a route changed."""
+        self._outbound.wake()
+        self._recheck_quarantine(address)
+
+    def _store(self, incoming: IncomingMessage, received_at: float) -> None:
+        if not incoming.text and not incoming.note:
+            log.info("Ignored an LXMF message without text")
+            return
+        address = incoming.source_address
+        contact = self._contacts.by_address(address)
+        if contact is not None and contact.state is ContactState.IGNORED:
+            return
+        with self._db.transaction():
+            if contact is None:
+                if len(self._contacts.with_state(ContactState.REQUEST)) >= MAX_REQUESTS:
+                    log.warning("Discarded a message request: too many open requests")
+                    return
+                self._contacts.save(
+                    address, short_address(address), ContactState.REQUEST, received_at
+                )
+            message = self._messages.add_incoming(
+                peer=address,
+                protocol_id=incoming.protocol_message_id,
+                content=incoming.text,
+                note=incoming.note,
+                sent_at=incoming.sent_at if incoming.sent_at is not None else received_at,
+                received_at=received_at,
+            )
+        if message is None:
+            log.info("Ignored a duplicate message")
+            return
+        log.info("Message %d received", message.id)
+        self._publish(MessageAdded(message))
+        self._publish(ConversationsChanged())
+
+    # --- Quarantine ---------------------------------------------------------------------------
+
+    def _hold_back(self, incoming: IncomingMessage) -> None:
+        source = incoming.source_address
+        contact = self._contacts.by_address(source)
+        if contact is not None and contact.state is ContactState.IGNORED:
+            return
+        if (
+            self._quarantine.count() >= MAX_QUARANTINED
+            or self._quarantine.count(source) >= MAX_QUARANTINED_PER_SOURCE
+        ):
+            log.warning("Discarded an unverified message: the limit is reached")
+            return
+        if self._quarantine.add(incoming.protocol_message_id, source, incoming.raw, time.time()):
+            log.info("A message is held back until its sender can be verified")
+            self._publish(QuarantineChanged(self._quarantine.count()))
+        if self._transport is not None:
+            self._transport.request_path(source)
+        # The identity may have arrived between the signature check and this point.
+        self._recheck_quarantine(source)
+
+    def _recheck_quarantine(self, source: str) -> None:
+        transport = self._transport
+        if transport is None:
+            return
+        with self._incoming_lock:
+            entries = self._quarantine.from_source(source)
+            changed = False
+            for entry_id, raw, received_at in entries:
+                incoming = transport.verify(raw)
+                if incoming.signature is SignatureState.SOURCE_UNKNOWN:
+                    continue
+                changed = True
+                with self._db.transaction():
+                    self._quarantine.remove(entry_id)
+                    if incoming.signature is SignatureState.VALID:
+                        self._store(incoming, received_at)
+                if incoming.signature is SignatureState.INVALID:
+                    log.warning("Discarded a held back message with an invalid signature")
+                    self._publish(InvalidMessageRejected())
+        if changed:
+            self._publish(QuarantineChanged(self._quarantine.count()))
+
+    def quarantined_count(self) -> int:
+        return self._quarantine.count()
+
+    # --- Reading ----------------------------------------------------------------------------------
+
+    def conversations(self) -> list[Conversation]:
+        return self._messages.conversations()
+
+    def history(self, peer: str, limit: int, before: Message | None = None) -> list[Message]:
+        return self._messages.page(peer, limit, before)
+
+    def mark_read(self, peer: str) -> None:
+        if self._messages.mark_read(peer):
+            self._publish(ConversationsChanged())
+
+    def route_info(self, address: str) -> RouteInfo:
+        """Current knowledge about an address. This is not an online indicator."""
+        return self._transport.route_info(address) if self._transport else RouteInfo()

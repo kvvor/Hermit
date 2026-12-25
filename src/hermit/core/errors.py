@@ -1,0 +1,45 @@
+"""Expected error conditions.
+
+Every :class:`HermitError` message is written for the user. Technical detail belongs in the
+log, normally through exception chaining.
+"""
+
+
+class HermitError(Exception):
+    """Base class for errors that can be shown to the user as they are."""
+
+    @property
+    def user_message(self) -> str:
+        return str(self)
+
+
+class ValidationError(HermitError):
+    """User input was not acceptable."""
+
+
+class InvalidAddressError(ValidationError):
+    """The text is not an LXMF address."""
+
+
+class DuplicateContactError(ValidationError):
+    """The address already belongs to a contact."""
+
+
+class OwnAddressError(ValidationError):
+    """The user entered their own address."""
+
+
+class ProfileInUseError(HermitError):
+    """Another process already uses this data directory."""
+
+
+class IdentityStoreError(HermitError):
+    """The identity file cannot be used. It is never overwritten in this case."""
+
+
+class StorageError(HermitError):
+    """The local database could not be opened or written."""
+
+
+class NetworkError(HermitError):
+    """The network stack could not be started or used."""

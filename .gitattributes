@@ -1,0 +1,4 @@
+# Stored with LF on every system, so that a checkout never changes files.
+* text=auto eol=lf
+*.png binary
+*.ico binary
