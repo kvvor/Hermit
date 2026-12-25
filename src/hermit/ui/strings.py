@@ -121,8 +121,9 @@ IGNORE_TEXT = (
 BLOCK = "Block"
 BLOCK_TITLE = "Block {name}?"
 BLOCK_TEXT = (
-    "Everything from this address is discarded, and the conversation is hidden. The other side "
-    "is not told. The messages come back if you unblock the address in the privacy settings."
+    "Everything from this address is discarded, and the conversation is hidden. In common groups "
+    "you do not see each other's messages. The other side is not told. The conversation comes "
+    "back if you unblock the address in the privacy settings."
 )
 
 # Groups
@@ -266,7 +267,8 @@ POLICY_HINTS = {
     MessagePolicy.EVERYONE: "Messages of unknown senders appear at once. The senders are added to "
     "your contacts under their address.",
     MessagePolicy.REQUESTS: "You decide about every unknown sender before you can answer.",
-    MessagePolicy.CONTACTS: "Messages of unknown senders are discarded without a notification.",
+    MessagePolicy.CONTACTS: "Messages and invitations of unknown senders are discarded without a "
+    "notification. Members of your groups can still write in the group.",
 }
 FILTER_NOTE = (
     "Hermit filters messages after they have reached this computer. Senders are not told, and "

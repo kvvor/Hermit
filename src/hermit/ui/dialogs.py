@@ -3,6 +3,7 @@
 from collections.abc import Callable
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
@@ -36,6 +37,20 @@ class BaseDialog(QDialog):
         self.heading = label(title, "title", wrap=True)
         self.body.addWidget(self.heading)
         self.body.addSpacing(10)
+
+    def fit_height(self) -> None:
+        """Make room for everything.
+
+        Qt calculates the height for the width that the texts would like to have. The width is
+        fixed, so texts need more lines than that, and widgets would overlap.
+        """
+        self.body.activate()
+        self.resize(self.width(), self.body.totalHeightForWidth(self.width()))
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self.body.hasHeightForWidth():
+            self.fit_height()
 
     def add_buttons(self, confirm: QPushButton, *others: QPushButton) -> None:
         self.confirm_button = confirm

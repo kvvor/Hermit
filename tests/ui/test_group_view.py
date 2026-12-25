@@ -319,6 +319,18 @@ def test_owner_manages_the_group(window, app, qtbot, own_group):
     dialog.accept()
 
 
+def test_long_names_do_not_make_the_dialog_too_low(window, app, qtbot, own_group):
+    app.contacts.add("Eve", EVE)
+    app.groups.invite(own_group, [EVE])
+    app.groups.rename(own_group, "A name that needs two lines in this dialog, up to 64 characters")
+    view = window.workspace.group_chat
+    qtbot.mouseClick(view.info_button, LEFT)
+    dialog = view.info_dialog
+    assert dialog.heading.height() > 40
+    assert dialog.members.geometry().bottom() < dialog.invitations_caption.geometry().top()
+    assert dialog.members.height() >= 3 * 46
+
+
 def test_member_can_only_leave(window, app, qtbot, foreign_group):
     view = window.workspace.group_chat
     qtbot.mouseClick(view.info_button, LEFT)

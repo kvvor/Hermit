@@ -277,7 +277,8 @@ class GroupInfoDialog(BaseDialog):
         self.end_button.setText(strings.CLOSE_GROUP if is_owner else strings.LEAVE_GROUP)
         self.end_button.setVisible(is_open or group.state is GroupState.JOINING)
         self._on_selected()
-        self.adjustSize()
+        if self.isVisible():
+            self.fit_height()
 
     def _on_selected(self) -> None:
         """Only one of the two lists has a selection."""
@@ -404,3 +405,5 @@ class MessageInfoDialog(BaseDialog):
         self.recipients.fit()
         status = message.delivery_status
         self.retry_button.setVisible(status in (DeliveryStatus.FAILED, DeliveryStatus.UNKNOWN))
+        if self.isVisible():
+            self.fit_height()
