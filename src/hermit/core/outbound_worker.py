@@ -68,6 +68,8 @@ class Outgoing:
     extension: Mapping[str, object] | None = None
     #: Part of the Hermit protocol that the program of the recipient must understand.
     requires: str | None = None
+    #: Returns the reason if the message must not be sent any more. Asked until it is sent.
+    refusal: Callable[[], str | None] | None = None
 
 
 @dataclass(slots=True)
@@ -190,6 +192,10 @@ class OutboundWorker:
     def _advance(self, job: _Job, now: float) -> None:
         transport = self._transport
         limits = self._timings
+        reason = job.item.refusal() if job.item.refusal is not None else None
+        if reason is not None:
+            self._give_up(job, reason)
+            return
         if transport is None or not transport.network_available():
             if now - job.enqueued_at >= limits.network_timeout:
                 self._give_up(job, NO_NETWORK)

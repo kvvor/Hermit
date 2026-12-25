@@ -136,7 +136,7 @@ _V2 = (
         display_name   TEXT NOT NULL,
         role           TEXT NOT NULL CHECK (role IN ('owner', 'member')),
         state          TEXT NOT NULL CHECK (state IN
-            ('invited', 'active', 'declined', 'left', 'removed')),
+            ('invited', 'active', 'declined', 'expired', 'unsupported', 'left', 'removed')),
         -- Only the owner knows it. An answer to an older invitation is not accepted.
         invitation_id  TEXT,
         added_revision INTEGER,

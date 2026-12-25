@@ -333,10 +333,13 @@ def test_unanswered_question_is_repeated_after_a_day(pair):
     assert services.capabilities.supports(ALICE, RECEIPTS) is None
 
 
-def test_valid_event_proves_support(pair):
+def test_event_ends_an_earlier_denial(pair):
+    """Bob has installed Hermit after another program. He is asked again, nothing is assumed."""
     pair.alice.capabilities.learn(BOB, None)
+    assert pair.alice.receipts.are_unavailable(BOB)
     receive_receipt(pair.alice, BOB, "00" * 32)
-    assert pair.alice.capabilities.supports(BOB, RECEIPTS)
+    assert not pair.alice.receipts.are_unavailable(BOB)
+    assert pair.alice.capabilities.supports(BOB, RECEIPTS) is None
     assert not pair.alice.receipts.are_unavailable(BOB)
 
 

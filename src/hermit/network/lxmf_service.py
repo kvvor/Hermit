@@ -15,7 +15,8 @@ from hermit.core.protocol import NAMESPACE
 from hermit.core.transport import RouteInfo
 from hermit.models.message import DeliveryOutcome, IncomingMessage, SignatureState
 from hermit.network.capability_query import REQUEST_PATH, CapabilityQuery
-from hermit.utils.validation import MAX_INCOMING_CHARS, clean_single_line, plausible_timestamp
+from hermit.utils.text import clean_single_line
+from hermit.utils.validation import MAX_INCOMING_CHARS, plausible_timestamp
 
 log = logging.getLogger(__name__)
 

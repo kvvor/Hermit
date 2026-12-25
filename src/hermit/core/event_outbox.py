@@ -22,7 +22,7 @@ from hermit.storage.repositories import OutboxEntry, OutboxRepository
 log = logging.getLogger(__name__)
 
 #: Waiting time after each failed attempt. The last one is used for all further attempts.
-BACKOFF_SECONDS = (60, 5 * 60, 15 * 60, 60 * 60, 3 * 60 * 60, 6 * 60 * 60)
+BACKOFF_SECONDS = (60, 5 * 60, 15 * 60, 30 * 60, 60 * 60)
 
 
 class Result(Enum):
@@ -118,6 +118,13 @@ class EventOutbox:
 
     def change(self, entry_id: int, event: Event) -> None:
         self._repository.change(entry_id, protocol.dump(event))
+
+    def is_waiting(self, recipient: str, topic: str) -> bool:
+        """True if an event of this topic was not delivered yet."""
+        return self._repository.has(recipient, topic)
+
+    def discard_topic(self, recipient: str, topic: str) -> None:
+        self._repository.remove_topic(recipient, topic)
 
     def discard(self, *, recipient: str | None = None, feature: str | None = None) -> None:
         """Forget waiting events, for example because the user has changed a setting."""

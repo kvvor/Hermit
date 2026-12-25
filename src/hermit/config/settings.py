@@ -44,6 +44,9 @@ class Settings:
     announce_hint_hidden: bool = False
     message_policy: MessagePolicy = MessagePolicy.REQUESTS
     send_read_receipts: bool = False
+    #: Largest group that this profile creates, including the owner. Every message is sent to
+    #: every member separately, so large groups are slow. There is no control for it.
+    max_group_members: int = 32
 
 
 @dataclass(frozen=True, slots=True)

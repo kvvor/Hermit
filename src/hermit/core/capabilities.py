@@ -9,7 +9,6 @@ import time
 from collections.abc import Callable
 
 from hermit.core import protocol
-from hermit.core.protocol import Support
 from hermit.storage.repositories import PeerCapabilityRepository
 
 log = logging.getLogger(__name__)
@@ -45,11 +44,11 @@ class Capabilities:
         self._repository.save(address, support, self._clock())
         log.info("A program of another user supports Hermit protocol %d", support.version)
 
-    def confirm(self, address: str, feature: str) -> None:
-        """A valid event has arrived, so the sender understands this part of the protocol."""
-        if self.supports(address, feature):
-            return
-        entry = self._repository.get(address)
-        features = entry[0].features if entry is not None else frozenset()
-        support = Support(protocol.VERSION, features | {feature})
-        self._repository.save(address, support, self._clock())
+    def used_by(self, address: str, feature: str) -> None:
+        """An event of this kind has arrived, so an earlier denial is out of date.
+
+        That says nothing about the other parts of the protocol. The program is asked again when
+        something has to be sent.
+        """
+        if self.supports(address, feature) is False:
+            self._repository.forget(address)

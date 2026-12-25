@@ -150,6 +150,8 @@ class Services:
         self.contacts = self.core.contacts
         self.messaging = self.core.messaging
         self.receipts = self.core.receipts
+        self.groups = self.core.groups
+        self.group_messages = self.core.group_messages
         self.outbox = self.core.outbox
         self.capabilities = self.core.capabilities
         self.transport = FakeTransport()
@@ -259,7 +261,7 @@ class Exchange:
             protocol_id(submission.address, submission.text, submission.timestamp, extension),
             extension=extension,
         )
-        self.nodes[submission.address].messaging.handle_incoming(message)
+        self.nodes[submission.address].core.handle_incoming(message)
 
     def events(self, source: str | None = None) -> list[protocol.Event]:
         """All events of the Hermit protocol that were transmitted."""

@@ -9,11 +9,11 @@ from collections.abc import Sequence
 import RNS
 
 from hermit.core.errors import InvalidAddressError, ValidationError
+from hermit.utils.text import MAX_NAME_LENGTH, clean_single_line
 
 ADDRESS_BYTES = RNS.Reticulum.TRUNCATED_HASHLENGTH // 8
 ADDRESS_HEX_LENGTH = ADDRESS_BYTES * 2
 
-MAX_NAME_LENGTH = 64
 #: Limit for one outgoing message, in UTF-8 bytes.
 MAX_OUTGOING_BYTES = 32 * 1024
 #: Longer incoming texts are cut off before they are stored.
@@ -60,19 +60,6 @@ def format_address(address: str) -> str:
 
 def short_address(address: str) -> str:
     return f"{address[:6]}…{address[-4:]}"
-
-
-def clean_single_line(text: str, limit: int = MAX_NAME_LENGTH) -> str:
-    """Collapse whitespace and drop control and direction-override characters."""
-    # Joiners stay because emoji and some scripts need them.
-    kept = (
-        " " if ch.isspace() else ch
-        for ch in text
-        if ch.isspace()
-        or ch in "\u200c\u200d"
-        or unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn")
-    )
-    return re.sub(r" +", " ", "".join(kept)).strip()[:limit].strip()
 
 
 def validate_name(text: str) -> str:

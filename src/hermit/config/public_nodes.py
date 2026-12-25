@@ -12,7 +12,8 @@ from urllib.parse import urlsplit
 
 from hermit import resources
 from hermit.core.errors import ValidationError
-from hermit.utils.validation import MAX_NAME_LENGTH, clean_single_line, validate_host, validate_port
+from hermit.utils.text import MAX_NAME_LENGTH, clean_single_line
+from hermit.utils.validation import validate_host, validate_port
 
 log = logging.getLogger(__name__)
 

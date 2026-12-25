@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from hermit.models.contact import ContactState
+from hermit.models.group import GroupState
 
 
 class Direction(StrEnum):
@@ -51,6 +52,14 @@ class Message:
     delivered_at: float | None = None
     #: Local time at which the read receipt arrived. It is not the time of reading.
     read_at: float | None = None
+    #: Author of an incoming group message.
+    sender_address: str | None = None
+    #: Id of a group message. It is the same for all recipients.
+    logical_id: str | None = None
+    #: Membership of the group for which the message was written.
+    membership_revision: int | None = None
+    #: How many members have got an outgoing group message.
+    progress: "GroupProgress | None" = None
 
     @property
     def is_outgoing(self) -> bool:
@@ -60,6 +69,36 @@ class Message:
     def local_time(self) -> float:
         """Time at which this device sent or received the message."""
         return self.received_at if self.received_at is not None else self.created_at
+
+
+@dataclass(frozen=True, slots=True)
+class GroupProgress:
+    """Numbers of recipients of one group message, without its author."""
+
+    total: int
+    delivered: int
+    read: int
+    #: Still on the way.
+    pending: int
+
+    @property
+    def failed(self) -> int:
+        return self.total - self.delivered - self.pending
+
+
+@dataclass(frozen=True, slots=True)
+class MessageRecipient:
+    """The state of a group message for one member."""
+
+    id: int
+    message_id: int
+    address: str
+    #: Name at the time of sending.
+    display_name: str
+    delivery_status: DeliveryStatus
+    error_message: str | None
+    delivered_at: float | None
+    read_at: float | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +112,10 @@ class Conversation:
     last_direction: Direction | None
     last_time: float | None
     unread_count: int
+    group_state: GroupState | None = None
+    member_count: int | None = None
+    #: Author of the last message in a group.
+    last_sender: str | None = None
 
 
 class SignatureState(StrEnum):

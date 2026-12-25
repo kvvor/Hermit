@@ -55,6 +55,7 @@ class MessagingService:
         quarantine: QuarantineRepository,
         blocked: BlockedUserRepository,
         policy: Callable[[], MessagePolicy],
+        shares_group_with: Callable[[str], bool],
         outbound: OutboundWorker,
         on_protocol_event: Callable[[IncomingMessage, float], None],
         publish: Callable[[Event], None],
@@ -65,6 +66,7 @@ class MessagingService:
         self._quarantine = quarantine
         self._blocked = blocked
         self._policy = policy
+        self._shares_group_with = shares_group_with
         self._publish = publish
         self._transport: MessageTransport | None = None
         self._incoming_lock = threading.Lock()
@@ -209,7 +211,7 @@ class MessagingService:
         self._publish(ConversationsChanged())
 
     def is_welcome(self, address: str) -> bool:
-        """Apply the privacy settings to the address of a sender.
+        """Apply the privacy settings to the sender of a direct message or an invitation.
 
         The message has already reached this computer, and LXMF has confirmed that to the
         sender. All that Hermit can do is to discard it.
@@ -221,11 +223,17 @@ class MessagingService:
         contact = self._contacts.by_address(address)
         return contact is not None and contact.state is ContactState.ACCEPTED
 
+    def may_reach(self, address: str) -> bool:
+        """True if something from this address can be of interest, at least for a group."""
+        return self.is_welcome(address) or (
+            self._shares_group_with(address) and not self._blocked.contains(address)
+        )
+
     # --- Quarantine ---------------------------------------------------------------------------
 
     def _hold_back(self, incoming: IncomingMessage) -> None:
         source = incoming.source_address
-        if not self.is_welcome(source):
+        if not self.may_reach(source):
             return
         if (
             self._quarantine.count() >= MAX_QUARANTINED

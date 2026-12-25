@@ -18,6 +18,8 @@ from hermit.core.errors import (
     ValidationError,
 )
 from hermit.core.events import AddressAnnounced, EventBus, NetworkStatusChanged
+from hermit.core.group_messages import GroupMessages
+from hermit.core.group_service import GroupService
 from hermit.core.identity_service import IdentityStore, delivery_address
 from hermit.core.messaging_service import MessagingService
 from hermit.core.outbound_worker import OutboundTimings
@@ -67,6 +69,8 @@ class HermitApplication:
     contacts: ContactService
     messaging: MessagingService
     receipts: ReceiptService
+    groups: GroupService
+    group_messages: GroupMessages
 
     def __init__(
         self,
@@ -201,6 +205,8 @@ class HermitApplication:
         self.contacts = services.contacts
         self.messaging = services.messaging
         self.receipts = services.receipts
+        self.groups = services.groups
+        self.group_messages = services.group_messages
         services.start()
         self._services = services
 
@@ -211,7 +217,7 @@ class HermitApplication:
             storage_parent=self.paths.lxmf_parent_dir,
             identity=self._identity,
             display_name=self.settings.current.display_name,
-            on_message=self.messaging.handle_incoming,
+            on_message=self._services.handle_incoming,
             on_announce=self._services.handle_announce,
             network_available=lambda: self.network_status.has_interface,
             capabilities_for=self._services.capabilities_for,

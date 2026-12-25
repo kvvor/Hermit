@@ -7,16 +7,30 @@ from dataclasses import dataclass
 
 from hermit.core.protocol import Support
 from hermit.models.contact import BlockedUser, Contact, ContactState
+from hermit.models.group import GroupState, conversation_of
 from hermit.models.message import (
     Conversation,
     DeliveryStatus,
     Direction,
+    GroupProgress,
     Message,
     ReceiptState,
 )
 from hermit.storage.database import Database
 
 _LOCAL_TIME = "COALESCE(received_at, created_at)"
+#: A message, and the numbers of its recipients if it was sent to a group.
+_MESSAGES = """
+    SELECT m.*, CASE WHEN m.direction = 'out' AND m.logical_id IS NOT NULL THEN (
+        SELECT json_array(
+            COUNT(*),
+            COALESCE(SUM(delivery_status = 'DELIVERED'), 0),
+            COALESCE(SUM(read_at IS NOT NULL), 0),
+            COALESCE(SUM(delivery_status IN ('PENDING', 'DISCOVERING', 'SENDING')), 0))
+        FROM message_recipients WHERE message_id = m.id
+    ) END AS progress
+    FROM messages m
+"""
 
 
 class SettingsRepository:
@@ -118,15 +132,23 @@ class MessageRepository:
         self._db = database
 
     def get(self, message_id: int) -> Message | None:
-        row = self._db.query_one("SELECT * FROM messages WHERE id = ?", (message_id,))
+        row = self._db.query_one(f"{_MESSAGES} WHERE m.id = ?", (message_id,))
         return _message(row) if row else None
 
-    def add_outgoing(self, peer: str, content: str, now: float) -> Message:
+    def add_outgoing(
+        self,
+        peer: str,
+        content: str,
+        now: float,
+        logical_id: str | None = None,
+        revision: int | None = None,
+    ) -> Message:
+        """The last two values belong to group messages."""
         row_id = self._db.insert(
-            "INSERT INTO messages "
-            "(peer_address, direction, content, created_at, delivery_status, is_read) "
-            "VALUES (?, ?, ?, ?, ?, 1)",
-            (peer, Direction.OUTGOING, content, now, DeliveryStatus.PENDING),
+            "INSERT INTO messages (peer_address, direction, content, created_at, "
+            "delivery_status, is_read, logical_id, membership_revision) "
+            "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+            (peer, Direction.OUTGOING, content, now, DeliveryStatus.PENDING, logical_id, revision),
         )
         message = self.get(row_id)
         assert message is not None
@@ -140,19 +162,45 @@ class MessageRepository:
         note: str | None,
         sent_at: float,
         received_at: float,
+        sender: str | None = None,
+        logical_id: str | None = None,
+        revision: int | None = None,
     ) -> Message | None:
-        """Store an incoming message. Returns ``None`` if it is already stored."""
+        """Store an incoming message. Returns ``None`` if it is already stored.
+
+        The last three values belong to group messages.
+        """
         try:
             row_id = self._db.insert(
                 "INSERT INTO messages (protocol_message_id, peer_address, direction, content, "
-                "created_at, received_at, error_message) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (protocol_id, peer, Direction.INCOMING, content, sent_at, received_at, note),
+                "created_at, received_at, error_message, sender_address, logical_id, "
+                "membership_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    protocol_id,
+                    peer,
+                    Direction.INCOMING,
+                    content,
+                    sent_at,
+                    received_at,
+                    note,
+                    sender,
+                    logical_id,
+                    revision,
+                ),
             )
         except sqlite3.IntegrityError:
-            if self.has_incoming(protocol_id):
+            if self.has_incoming(protocol_id) or self._has_logical(peer, sender, logical_id):
                 return None
             raise
         return self.get(row_id)
+
+    def _has_logical(self, peer: str, sender: str | None, logical_id: str | None) -> bool:
+        row = self._db.query_one(
+            "SELECT 1 FROM messages WHERE peer_address = ? AND sender_address = ? "
+            "AND logical_id = ?",
+            (peer, sender, logical_id),
+        )
+        return row is not None
 
     def has_incoming(self, protocol_id: str) -> bool:
         row = self._db.query_one(
@@ -177,7 +225,8 @@ class MessageRepository:
         changed = self._db.execute(
             "UPDATE messages SET delivery_status = ?, error_message = ?, delivered_at = ?, "
             "protocol_message_id = COALESCE(?, protocol_message_id) "
-            "WHERE id = ? AND direction = 'out' AND delivery_status <> 'DELIVERED'",
+            "WHERE id = ? AND direction = 'out' AND delivery_status <> 'DELIVERED' "
+            "AND logical_id IS NULL",
             (
                 status,
                 error,
@@ -196,22 +245,23 @@ class MessageRepository:
         """
         changed = self._db.execute(
             "UPDATE messages SET delivery_status = 'PENDING', error_message = NULL "
-            "WHERE id = ? AND direction = 'out' AND delivery_status IN ('FAILED', 'UNKNOWN')",
+            "WHERE id = ? AND direction = 'out' AND delivery_status IN ('FAILED', 'UNKNOWN') "
+            "AND logical_id IS NULL",
             (message_id,),
         )
         return self.get(message_id) if changed else None
 
     def resolve_interrupted(self, not_sent_reason: str, unknown_reason: str) -> int:
-        """Give messages from a previous session a truthful final state."""
+        """Give direct messages from a previous session a truthful final state."""
         with self._db.transaction():
             unsent = self._db.execute(
                 "UPDATE messages SET delivery_status = 'FAILED', error_message = ? "
-                "WHERE delivery_status IN ('PENDING', 'DISCOVERING')",
+                "WHERE delivery_status IN ('PENDING', 'DISCOVERING') AND logical_id IS NULL",
                 (not_sent_reason,),
             )
             uncertain = self._db.execute(
                 "UPDATE messages SET delivery_status = 'UNKNOWN', error_message = ? "
-                "WHERE delivery_status = 'SENDING'",
+                "WHERE delivery_status = 'SENDING' AND logical_id IS NULL",
                 (unknown_reason,),
             )
         return unsent + uncertain
@@ -223,7 +273,7 @@ class MessageRepository:
             condition = f"AND ({_LOCAL_TIME}, id) < (?, ?)"
             parameters += [before.local_time, before.id]
         rows = self._db.query(
-            f"SELECT * FROM messages WHERE peer_address = ? {condition} "  # noqa: S608
+            f"{_MESSAGES} WHERE m.peer_address = ? {condition} "
             f"ORDER BY {_LOCAL_TIME} DESC, id DESC LIMIT ?",
             (*parameters, limit),
         )
@@ -239,7 +289,7 @@ class MessageRepository:
     def without_receipt(self, message_ids: Iterable[int]) -> list[Message]:
         """Those of the incoming messages about whose receipt nothing was decided yet."""
         rows = self._db.query(
-            "SELECT * FROM messages WHERE id IN (SELECT value FROM json_each(?)) "
+            f"{_MESSAGES} WHERE m.id IN (SELECT value FROM json_each(?)) "  # noqa: S608
             "AND direction = 'in' AND receipt_state IS NULL ORDER BY id",
             (json.dumps(list(message_ids)),),
         )
@@ -285,7 +335,7 @@ class MessageRepository:
         return self._db.execute("DELETE FROM messages WHERE peer_address = ?", (peer,))
 
     def conversations(self) -> list[Conversation]:
-        """All contacts plus every address with history, most recent first.
+        """All contacts and groups plus every address with history, most recent first.
 
         Blocked users are left out. History without a contact stays visible so that
         removing a contact never hides messages.
@@ -294,31 +344,38 @@ class MessageRepository:
             f"""
             WITH peers AS (
                 SELECT lxmf_address AS address FROM contacts
+                UNION SELECT ? || id FROM groups
                 UNION SELECT DISTINCT peer_address FROM messages
             )
-            SELECT p.address, c.display_name, c.contact_state,
+            SELECT p.address, COALESCE(g.name, c.display_name) AS name, c.contact_state,
+                   g.state AS group_state, g.member_count, m.sender_address,
                    m.content, m.direction, m.error_message,
-                   COALESCE(m.received_at, m.created_at) AS last_time,
+                   COALESCE(m.received_at, m.created_at, g.created_at) AS last_time,
                    (SELECT COUNT(*) FROM messages u
                      WHERE u.peer_address = p.address AND u.is_read = 0) AS unread
             FROM peers p
             LEFT JOIN contacts c ON c.lxmf_address = p.address
+            LEFT JOIN groups g ON ? || g.id = p.address
             LEFT JOIN messages m ON m.id = (
                 SELECT id FROM messages WHERE peer_address = p.address
                 ORDER BY {_LOCAL_TIME} DESC, id DESC LIMIT 1)
             WHERE p.address NOT IN (SELECT address FROM blocked_users)
-            ORDER BY last_time IS NULL, last_time DESC, c.display_name COLLATE NOCASE
-            """  # noqa: S608 - only a local constant is interpolated
+            ORDER BY last_time IS NULL, last_time DESC, name COLLATE NOCASE
+            """,  # noqa: S608 - only a local constant is interpolated
+            (conversation_of(""), conversation_of("")),
         )
         return [
             Conversation(
                 peer_address=row["address"],
-                display_name=row["display_name"],
+                display_name=row["name"],
                 contact_state=ContactState(row["contact_state"]) if row["contact_state"] else None,
                 last_message=(row["content"] or row["error_message"]) if row["direction"] else None,
                 last_direction=Direction(row["direction"]) if row["direction"] else None,
                 last_time=row["last_time"],
                 unread_count=row["unread"],
+                group_state=GroupState(row["group_state"]) if row["group_state"] else None,
+                member_count=row["member_count"],
+                last_sender=row["sender_address"],
             )
             for row in rows
         ]
@@ -391,6 +448,9 @@ class PeerCapabilityRepository:
             (address, support.version, " ".join(sorted(support.features)), now),
         )
 
+    def forget(self, address: str) -> None:
+        self._db.execute("DELETE FROM peer_capabilities WHERE address = ?", (address,))
+
 
 @dataclass(frozen=True, slots=True)
 class OutboxEntry:
@@ -426,6 +486,9 @@ class OutboxRepository:
             "next_attempt_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (recipient, feature, topic, payload, created_at, expires_at, next_attempt_at),
         )
+
+    def has(self, recipient: str, topic: str) -> bool:
+        return self._one("recipient = ? AND topic = ? LIMIT 1", (recipient, topic)) is not None
 
     def unsent(self, recipient: str, topic: str) -> OutboxEntry | None:
         return self._one(
@@ -533,4 +596,8 @@ def _message(row: sqlite3.Row) -> Message:
         is_read=bool(row["is_read"]),
         delivered_at=row["delivered_at"],
         read_at=row["read_at"],
+        sender_address=row["sender_address"],
+        logical_id=row["logical_id"],
+        membership_revision=row["membership_revision"],
+        progress=GroupProgress(*json.loads(row["progress"])) if row["progress"] else None,
     )

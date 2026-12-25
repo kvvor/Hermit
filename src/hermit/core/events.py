@@ -32,6 +32,13 @@ class ConversationsChanged:
 
 
 @dataclass(frozen=True, slots=True)
+class GroupChanged:
+    """The name, the members, an invitation or the own membership of a group changed."""
+
+    group_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class QuarantineChanged:
     """The number of messages waiting for sender verification changed."""
 
@@ -59,6 +66,7 @@ Event = (
     MessageAdded
     | MessageUpdated
     | ConversationsChanged
+    | GroupChanged
     | QuarantineChanged
     | InvalidMessageRejected
     | NetworkStatusChanged
