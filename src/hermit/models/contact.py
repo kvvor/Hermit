@@ -9,7 +9,6 @@ class ContactState(StrEnum):
 
     ACCEPTED = "accepted"
     REQUEST = "request"
-    IGNORED = "ignored"
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,3 +21,13 @@ class Contact:
     created_at: float
     updated_at: float
     state: ContactState
+
+
+@dataclass(frozen=True, slots=True)
+class BlockedUser:
+    """An address whose messages are discarded. It may or may not be a contact."""
+
+    lxmf_address: str
+    #: Name of the contact, if there is one.
+    display_name: str | None
+    created_at: float

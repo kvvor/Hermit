@@ -1,6 +1,7 @@
 """Location and exclusive use of the local application data directory."""
 
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,13 +11,23 @@ import platformdirs
 
 from hermit import APP_NAME
 from hermit.core.errors import ProfileInUseError, StorageError
+from hermit.models.network_profile import PUBLIC_PROFILE_ID
+
+_PROFILE_ID = re.compile(r"[0-9a-f]{32}")
 
 
 @dataclass(frozen=True, slots=True)
 class AppPaths:
-    """All locations used by one Hermit profile."""
+    """All locations used by one network profile.
+
+    The data directory itself belongs to the original public profile, exactly as in Hermit 0.1.
+    Every other profile has a directory of its own below ``profiles``. The lock, the log and the
+    list of profiles exist once, in the data directory.
+    """
 
     root: Path
+    #: The data directory, if this is not the original profile.
+    data_dir: Path | None = None
 
     @classmethod
     def resolve(cls, override: str | os.PathLike[str] | None = None) -> "AppPaths":
@@ -24,6 +35,23 @@ class AppPaths:
         if override is not None:
             return cls(Path(override).expanduser().resolve())
         return cls(Path(platformdirs.user_data_dir(APP_NAME, appauthor=False)))
+
+    def for_profile(self, profile_id: str) -> "AppPaths":
+        if profile_id == PUBLIC_PROFILE_ID:
+            return AppPaths(self.home)
+        # The id becomes part of a path that may be deleted, so nothing else is accepted.
+        if not _PROFILE_ID.fullmatch(profile_id):
+            raise StorageError("The list of network profiles is damaged.")
+        return AppPaths(self.home / "profiles" / profile_id, self.home)
+
+    @property
+    def home(self) -> Path:
+        return self.data_dir or self.root
+
+    @property
+    def registry_file(self) -> Path:
+        """The list of network profiles."""
+        return self.home / "database" / "profiles.db"
 
     @property
     def identity_file(self) -> Path:
@@ -44,11 +72,11 @@ class AppPaths:
 
     @property
     def log_file(self) -> Path:
-        return self.root / "logs" / "hermit.log"
+        return self.home / "logs" / "hermit.log"
 
     @property
     def lock_file(self) -> Path:
-        return self.root / "profile.lock"
+        return self.home / "profile.lock"
 
     def create_directories(self) -> None:
         directories = (
@@ -69,7 +97,7 @@ class AppPaths:
 
 
 class ProfileLock:
-    """Operating system file lock that allows one process per profile.
+    """Operating system file lock that allows one process per data directory.
 
     The operating system drops the lock when the process ends, so a crash never leaves a
     stale lock behind.

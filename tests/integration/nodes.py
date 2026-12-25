@@ -1,0 +1,297 @@
+"""Processes for tests with real Reticulum and LXMF. Nothing here is a test double."""
+
+import contextlib
+import itertools
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from hermit.config.paths import AppPaths
+
+HERE = Path(__file__).parent
+PROBE = HERE.parents[1] / "tools" / "network_probe.py"
+ENVIRONMENT = os.environ | {"PYTHONIOENCODING": "utf-8", "QT_QPA_PLATFORM": "offscreen"}
+
+
+class Program:
+    """A running process. Its output goes to a file, because a full pipe would block it."""
+
+    def __init__(self, *arguments: object) -> None:
+        self._output = tempfile.TemporaryFile()  # noqa: SIM115 - closed in finish()
+        self._process = subprocess.Popen(
+            [sys.executable, *map(str, arguments)],
+            stdout=self._output,
+            stderr=subprocess.STDOUT,
+            env=ENVIRONMENT,
+        )
+
+    @property
+    def returncode(self) -> int | None:
+        return self._process.returncode
+
+    def stop(self) -> None:
+        self._process.kill()
+        self._process.wait()
+        self._output.close()
+
+    def finish(self, timeout: float = 60) -> list[dict]:
+        """Wait for the end of the process and return the JSON lines it has printed."""
+        try:
+            self._process.wait(timeout)
+            self._output.seek(0)
+            output = self._output.read().decode("utf-8")
+        finally:
+            self.stop()
+        try:
+            return [json.loads(line) for line in output.splitlines()]
+        except json.JSONDecodeError:
+            pytest.fail(f"Unexpected output:\n{output}")
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+class Hub:
+    """A Reticulum transport node that the test can stop and start again."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory, self.port = directory, free_port()
+        self.start()
+
+    def start(self) -> None:
+        self._program = Program(HERE / "reticulum_hub.py", self.directory, self.port)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            with contextlib.suppress(OSError):
+                socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
+                return
+            time.sleep(0.05)
+        pytest.fail("The hub did not start")
+
+    def stop(self) -> None:
+        self._program.stop()
+
+
+class Nodes:
+    """The prepared profiles, connected to one hub."""
+
+    def __init__(self, directory: Path, hub: Hub) -> None:
+        self.directory, self.hub = directory, hub
+
+    def probe(self, name: str, *command: object, port: int | None = None) -> Program:
+        return Program(
+            PROBE, "--data-dir", self.directory / name, "--json", "--no-lan", "--auto-announce",
+            "--tcp", f"127.0.0.1:{port or self.hub.port}", *command,
+        )  # fmt: skip
+
+    def address(self, name: str) -> str:
+        lines = Program(PROBE, "--data-dir", self.directory / name, "--json", "address").finish()
+        return lines[0]["address"]
+
+    def messages(self, name: str) -> list[tuple]:
+        return stored_messages(self.directory / name)
+
+
+def stored_messages(data_dir: Path) -> list[tuple]:
+    database = sqlite3.connect(AppPaths(data_dir).database_file)
+    try:
+        return database.execute(
+            "SELECT direction, content, delivery_status FROM messages ORDER BY id"
+        ).fetchall()
+    finally:
+        database.close()
+
+
+class AgentError(Exception):
+    """A command was refused by Hermit."""
+
+
+class Agent:
+    """A running ``agent.py``. Every method is one action of the user of this node."""
+
+    def __init__(self, data_dir: Path, *options: object) -> None:
+        self.data_dir = data_dir
+        self._ids = itertools.count(1)
+        self._changed = threading.Condition()
+        self.events: list[dict] = []
+        self._replies: dict[int, dict] = {}
+        self._noise: list[str] = []
+        self._process = subprocess.Popen(
+            [sys.executable, str(HERE / "agent.py"), str(data_dir), *map(str, options)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=ENVIRONMENT,
+            encoding="utf-8",
+        )
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+        started = self.wait_event("Started", timeout=40)
+        self.address: str = started["address"]
+        self.profile: str = started["profile"]
+        self.first_status: dict = started["status"]
+
+    def _read(self) -> None:
+        assert self._process.stdout is not None
+        for line in self._process.stdout:
+            with self._changed:
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    self._noise.append(line)
+                else:
+                    if "reply" in entry:
+                        self._replies[entry["reply"]] = entry
+                    else:
+                        self.events.append(entry)
+                self._changed.notify_all()
+        with self._changed:
+            self._changed.notify_all()
+
+    def call(self, path: str, *arguments: object, **options: object) -> object:
+        number = next(self._ids)
+        request = {"id": number, "call": path, "args": arguments, "kwargs": options}
+        assert self._process.stdin is not None
+        self._process.stdin.write(json.dumps(request) + "\n")
+        self._process.stdin.flush()
+        self.wait(lambda: number in self._replies, 30, f"no answer to {path}")
+        reply = self._replies.pop(number)
+        if "error" in reply:
+            raise AgentError(f"{reply['error']}: {reply['message']}")
+        return reply["result"]
+
+    def wait(self, condition: Callable[[], object], timeout: float, what: str) -> None:
+        deadline = time.monotonic() + timeout
+        with self._changed:
+            while not condition():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or self._process.poll() is not None:
+                    pytest.fail(
+                        f"{self.data_dir.name}: {what}\nLast events: "
+                        + "\n".join(map(str, self.events[-12:]))
+                        + "".join(self._noise[-60:])
+                    )
+                self._changed.wait(min(remaining, 0.5))
+
+    def find(self, kind: str, matches: Callable[[dict], object] = lambda _: True) -> dict | None:
+        """The newest event of this kind."""
+        for event in reversed(self.events):
+            if event["event"] == kind and matches(event):
+                return event
+        return None
+
+    def wait_event(
+        self,
+        kind: str,
+        matches: Callable[[dict], object] = lambda _: True,
+        timeout: float = 30,
+    ) -> dict:
+        self.wait(lambda: self.find(kind, matches), timeout, f"no {kind}")
+        event = self.find(kind, matches)
+        assert event is not None
+        return event
+
+    def until(self, path: str, expected: Callable[[object], object], timeout: float = 30) -> object:
+        """Repeat a query until its result is as expected."""
+        deadline = time.monotonic() + timeout
+        while True:
+            result = self.call(path)
+            if expected(result):
+                return result
+            if time.monotonic() > deadline:
+                pytest.fail(f"{self.data_dir.name}: {path} is still {result}")
+            time.sleep(0.2)
+
+    # --- Shortcuts --------------------------------------------------------------------------------
+
+    def status(self) -> dict:
+        return self.call("network_status")
+
+    def wait_status(self, timeout: float = 30, **expected: object) -> dict:
+        """Wait until the network status has these values, such as ``membership="verified"``."""
+
+        def fits(status: dict) -> bool:
+            return all(status[name] == value for name, value in expected.items())
+
+        return self.until("network_status", fits, timeout)
+
+    def add_contact(self, name: str, address: str) -> None:
+        self.call("contacts.add", name, address)
+
+    def send(self, address: str, text: str) -> int:
+        return self.call("messaging.send", address, text)["id"]
+
+    def wait_delivery(self, message_id: int, status: str = "DELIVERED", timeout: float = 45):
+        return self.wait_event(
+            "MessageUpdated",
+            lambda e: (
+                e["message"]["id"] == message_id and e["message"]["delivery_status"] == status
+            ),
+            timeout,
+        )["message"]
+
+    def wait_message(self, text: str, timeout: float = 45) -> dict:
+        """Wait until a message with this text has arrived."""
+        return self.wait_event(
+            "MessageAdded",
+            lambda e: e["message"]["content"] == text and e["message"]["direction"] == "in",
+            timeout,
+        )["message"]
+
+    def received(self) -> list[str]:
+        return [
+            e["message"]["content"]
+            for e in self.events
+            if e["event"] == "MessageAdded" and e["message"]["direction"] == "in"
+        ]
+
+    def log(self) -> str:
+        return AppPaths(self.data_dir).log_file.read_text("utf-8")
+
+    def close(self) -> None:
+        """Close the program like a user, and check that this works."""
+        if self._process.poll() is None:
+            assert self._process.stdin is not None
+            self._process.stdin.close()
+            try:
+                assert self._process.wait(30) == 0, "".join(self._noise)
+            finally:
+                self.kill()
+        self._reader.join(5)
+
+    def kill(self) -> None:
+        if self._process.poll() is None:
+            self._process.kill()
+            self._process.wait()
+
+
+def copy_profile(source: Path, target: Path) -> None:
+    """Copy a prepared profile, without its lock."""
+    shutil.copytree(source, target)
+
+
+def use_prepared_identity(source: Path, paths: AppPaths) -> None:
+    """Give a new, unused network profile an identity whose proof of work already exists."""
+    prepared = AppPaths(source)
+    shutil.copyfile(prepared.identity_file, paths.identity_file)
+    stamps = Path("storage", "stamps")
+    shutil.copytree(prepared.reticulum_dir / stamps, paths.reticulum_dir / stamps)
+    (stamp,) = (paths.reticulum_dir / stamps).iterdir()
+    database = sqlite3.connect(paths.database_file)
+    database.execute("UPDATE settings SET value = ? WHERE key = 'lxmf_address'", (stamp.stem,))
+    database.commit()
+    database.close()

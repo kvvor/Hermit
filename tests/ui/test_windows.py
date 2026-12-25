@@ -497,7 +497,7 @@ def test_settings_are_saved_and_a_restart_is_announced(window, app, qtbot):
     assert not settings.restart_notice.isHidden()
 
     settings.grain_checkbox.setChecked(False)
-    assert not app.settings.current.grain_enabled
+    assert not app.preferences.grain_enabled
     settings.close()
     qtbot.waitUntil(lambda: window.workspace.sidebar.profile_name.text() == "New name")
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
+from hermit.config.settings import MessagePolicy
 from hermit.core.contact_service import ContactService
 from hermit.core.messaging_service import MessagingService
 from hermit.core.outbound_worker import OutboundTimings
@@ -13,6 +14,7 @@ from hermit.models.message import DeliveryOutcome, IncomingMessage, SignatureSta
 from hermit.network.network_config import NetworkConfig
 from hermit.storage.database import Database
 from hermit.storage.repositories import (
+    BlockedUserRepository,
     ContactRepository,
     MessageRepository,
     QuarantineRepository,
@@ -96,17 +98,32 @@ class Services:
         self.contact_repository = ContactRepository(database)
         self.message_repository = MessageRepository(database)
         self.quarantine_repository = QuarantineRepository(database)
+        self.blocked_repository = BlockedUserRepository(database)
+        self.policy = MessagePolicy.REQUESTS
         self.contacts = ContactService(
-            database, self.contact_repository, self.message_repository, OWN, self.events.append
+            database,
+            self.contact_repository,
+            self.message_repository,
+            self.blocked_repository,
+            OWN,
+            self.events.append,
         )
-        self.messaging = MessagingService(
+        self.messaging = self.new_messaging(database)
+        self.transport = FakeTransport()
+
+    def new_messaging(
+        self, database: Database, timings: OutboundTimings | None = None
+    ) -> MessagingService:
+        return MessagingService(
             database,
             self.contact_repository,
             self.message_repository,
             self.quarantine_repository,
+            self.blocked_repository,
+            lambda: self.policy,
             self.events.append,
+            timings,
         )
-        self.transport = FakeTransport()
 
     def connect(self) -> None:
         self.contacts.attach(self.transport)
@@ -127,7 +144,10 @@ class OfflineApplication(HermitApplication):
     def __init__(self, paths: AppPaths) -> None:
         super().__init__(paths, timings=FAST)
         self.transport = FakeTransport()
+        #: What the real application would have started the network with.
+        self.network_configs: list[NetworkConfig] = []
 
     def _start_network(self, config: NetworkConfig) -> None:
+        self.network_configs.append(config)
         self.contacts.attach(self.transport)
         self.messaging.attach(self.transport)

@@ -97,14 +97,21 @@ class LxmfService:
         return self._destination is not None and self._destination.stamp is not None
 
     def announce(self) -> None:
-        """Publish the local address and display name to all connected networks."""
+        """Publish the local address and display name to the connected network.
+
+        Raises ``NetworkError`` unless at least one interface has sent the announcement.
+        """
         router, destination = self._require()
         if not self.address_ready:
             raise NetworkError(
                 "Your address is still being prepared. This happens once and can take a few "
-                "minutes. Hermit announces it automatically afterwards."
+                "minutes. Try again afterwards."
             )
-        router.announce(destination.hash)
+        # The same data as in LXMRouter.announce, which does not report whether it was sent.
+        app_data = router.get_announce_app_data(destination.hash)
+        packet = destination.announce(app_data=app_data, send=False)
+        if packet is None or packet.send() is False:
+            raise NetworkError("The announcement could not be sent. Check the connection.")
         log.info("Local address announced")
 
     def set_display_name(self, name: str) -> None:

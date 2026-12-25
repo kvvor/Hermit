@@ -11,7 +11,6 @@ from hermit.core.events import (
     MessageUpdated,
     QuarantineChanged,
 )
-from hermit.core.messaging_service import MessagingService
 from hermit.core.outbound_worker import OutboundTimings, OutboundWorker
 from hermit.core.transport import RouteInfo
 from hermit.models.contact import ContactState
@@ -267,14 +266,7 @@ def test_interrupted_messages_get_truthful_states_after_restart(services):
 
 
 def test_worker_thread_delivers_and_stops(database, services):
-    messaging = MessagingService(
-        database,
-        services.contact_repository,
-        services.message_repository,
-        services.quarantine_repository,
-        services.events.append,
-        FAST,
-    )
+    messaging = services.new_messaging(database, FAST)
     services.contacts.add("Alice", ALICE)
     messaging.start()
     message = messaging.send(ALICE, "waits for the network")

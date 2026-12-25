@@ -1,16 +1,30 @@
-"""Persisted application settings."""
+"""Persisted settings.
 
+:class:`Settings` belong to one network profile, :class:`Preferences` to the whole application.
+Every value is stored in exactly one place.
+"""
+
+import threading
 from dataclasses import dataclass, fields, replace
+from enum import StrEnum
 
+from hermit.models.network_profile import PUBLIC_PROFILE_ID
 from hermit.storage.repositories import SettingsRepository
-from hermit.utils.validation import validate_host, validate_name, validate_port
+
+
+class MessagePolicy(StrEnum):
+    """Whose messages are shown. Blocked users are never shown."""
+
+    EVERYONE = "everyone"
+    REQUESTS = "requests"
+    CONTACTS = "contacts"
 
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    """All user settings with their defaults.
+    """All settings of one network profile with the defaults of a new one.
 
-    External connections are off until the user enables them.
+    External connections, announcements and read receipts are off until the user enables them.
     """
 
     display_name: str = ""
@@ -21,24 +35,72 @@ class Settings:
     tcp_enabled: bool = False
     tcp_host: str = ""
     tcp_port: int = 0
+    auto_announce: bool = False
+    #: When Hermit announced the address the last time. 0 means never.
+    last_announced_at: float = 0.0
+    #: Tell the user of an existing profile once that announcements can be switched off.
+    announce_notice: bool = False
+    message_policy: MessagePolicy = MessagePolicy.REQUESTS
+    send_read_receipts: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Preferences:
+    """Settings that are independent of the network."""
+
+    active_profile: str = PUBLIC_PROFILE_ID
     grain_enabled: bool = True
     startup_animation: bool = True
 
 
-class SettingsService:
-    """Loads and saves :class:`Settings` as text values in SQLite."""
+class _Store[T]:
+    """Loads and saves a frozen data class as text values in a ``settings`` table."""
+
+    kind: type[T]
 
     def __init__(self, repository: SettingsRepository) -> None:
         self._repository = repository
+        # The network thread stores the time of an announcement while the user changes something.
+        self._lock = threading.Lock()
         self._current = self._load()
 
     @property
-    def current(self) -> Settings:
+    def current(self) -> T:
         return self._current
 
-    def update(self, **changes: object) -> Settings:
+    def update(self, **changes: object) -> T:
         """Validate, persist and return the new settings."""
-        updated = replace(self._current, **changes)
+        with self._lock:
+            updated = self._validate(replace(self._current, **changes), changes)
+            self._repository.set_many(
+                {
+                    field.name: _to_text(getattr(updated, field.name))
+                    for field in fields(self.kind)
+                    if getattr(updated, field.name) != getattr(self._current, field.name)
+                }
+            )
+            self._current = updated
+            return updated
+
+    def _validate(self, updated: T, changes: dict[str, object]) -> T:
+        return updated
+
+    def _load(self) -> T:
+        values: dict[str, object] = {}
+        for field in fields(self.kind):
+            text = self._repository.get(field.name)
+            if text is not None:
+                values[field.name] = _from_text(text, field.default)
+        return self.kind(**values)
+
+
+class SettingsService(_Store[Settings]):
+    kind = Settings
+
+    def _validate(self, updated: Settings, changes: dict[str, object]) -> Settings:
+        # Loads Reticulum. The start animation needs this module before that.
+        from hermit.utils.validation import validate_host, validate_name, validate_port
+
         if "display_name" in changes:
             updated = replace(updated, display_name=validate_name(updated.display_name))
         if updated.tcp_enabled:
@@ -47,32 +109,22 @@ class SettingsService:
                 tcp_host=validate_host(updated.tcp_host),
                 tcp_port=validate_port(updated.tcp_port),
             )
-        self._repository.set_many(
-            {
-                field.name: _to_text(getattr(updated, field.name))
-                for field in fields(Settings)
-                if getattr(updated, field.name) != getattr(self._current, field.name)
-            }
-        )
-        self._current = updated
-        return updated
+        return replace(updated, message_policy=MessagePolicy(updated.message_policy))
 
-    def _load(self) -> Settings:
-        values: dict[str, object] = {}
-        for field in fields(Settings):
-            text = self._repository.get(field.name)
-            if text is not None:
-                values[field.name] = _from_text(text, type(field.default), field.default)
-        return Settings(**values)
+
+class PreferencesService(_Store[Preferences]):
+    kind = Preferences
 
 
 def _to_text(value: object) -> str:
     return str(int(value)) if isinstance(value, bool) else str(value)
 
 
-def _from_text(text: str, kind: type, default: object) -> object:
-    if kind is bool:
+def _from_text(text: str, default: object) -> object:
+    """Unreadable values are replaced by the default."""
+    if isinstance(default, bool):
         return text == "1"
-    if kind is int:
-        return int(text) if text.isdecimal() else default
-    return text
+    try:
+        return type(default)(text)
+    except ValueError:
+        return default

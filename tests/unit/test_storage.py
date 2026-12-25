@@ -4,7 +4,7 @@ import threading
 import pytest
 
 from fakes import ALICE, BOB
-from hermit.config.settings import SettingsService
+from hermit.config.settings import MessagePolicy, SettingsService
 from hermit.core.errors import StorageError, ValidationError
 from hermit.models.message import DeliveryStatus
 from hermit.storage.database import Database
@@ -20,6 +20,8 @@ def test_new_database_has_the_latest_schema(database):
     assert database.query_one("PRAGMA user_version")[0] == LATEST_VERSION
     tables = {row["name"] for row in database.query("SELECT name FROM sqlite_master")}
     assert {"contacts", "messages", "settings", "quarantine"} <= tables
+    assert {"groups", "group_members", "message_recipients", "blocked_users"} <= tables
+    assert {"peer_capabilities", "outbox", "held_group_messages"} <= tables
 
 
 def test_opening_again_does_not_migrate_again(tmp_path):
@@ -146,12 +148,15 @@ def test_settings_are_validated_and_persisted(tmp_path):
         tcp_host="node.example.org",
         tcp_port=4242,
         lan_enabled=False,
-        grain_enabled=False,
+        message_policy="contacts",
+        last_announced_at=1_800_000_000.25,
     )
     with pytest.raises(ValidationError):
         settings.update(tcp_host="bad host\nenable_transport = Yes")
     with pytest.raises(ValidationError):
         settings.update(tcp_port=70000)
+    with pytest.raises(ValueError):
+        settings.update(message_policy="nobody")
     database.close()
 
     database = Database(tmp_path / "x.db")
@@ -162,7 +167,9 @@ def test_settings_are_validated_and_persisted(tmp_path):
         "node.example.org",
         4242,
     )
-    assert loaded.tcp_enabled and not loaded.lan_enabled and not loaded.grain_enabled
+    assert loaded.tcp_enabled and not loaded.lan_enabled
+    assert loaded.message_policy is MessagePolicy.CONTACTS
+    assert loaded.last_announced_at == 1_800_000_000.25
     database.close()
 
 

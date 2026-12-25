@@ -2,26 +2,36 @@
 
 import logging
 import platform
+import time
 
 import LXMF
 import RNS
 
 from hermit.config.paths import AppPaths, ProfileLock
-from hermit.config.settings import Settings, SettingsService
+from hermit.config.settings import Preferences, Settings, SettingsService
 from hermit.core.contact_service import ContactService
-from hermit.core.errors import IdentityStoreError
-from hermit.core.events import EventBus, NetworkStatusChanged
+from hermit.core.errors import (
+    CredentialError,
+    IdentityStoreError,
+    NetworkError,
+    StorageError,
+    ValidationError,
+)
+from hermit.core.events import AddressAnnounced, EventBus, NetworkStatusChanged
 from hermit.core.identity_service import IdentityStore, delivery_address
 from hermit.core.messaging_service import MessagingService
 from hermit.core.outbound_worker import OutboundTimings
-from hermit.models.network import NetworkStatus
+from hermit.core.profile_service import ProfileService
+from hermit.models.network import NetworkPhase, NetworkStatus
+from hermit.models.network_profile import NetworkMode, NetworkProfile, ProfileState
 from hermit.models.profile import Profile
-from hermit.network.controller import NetworkController
+from hermit.network.controller import NOBODY_CONNECTED, NetworkController
 from hermit.network.lxmf_service import LxmfService
 from hermit.network.network_config import NetworkConfig
 from hermit.network.reticulum_manager import ReticulumManager
 from hermit.storage.database import Database
 from hermit.storage.repositories import (
+    BlockedUserRepository,
     ContactRepository,
     MessageRepository,
     QuarantineRepository,
@@ -31,6 +41,8 @@ from hermit.utils.logging_config import configure_logging
 from hermit.utils.validation import validate_name
 
 log = logging.getLogger(__name__)
+
+NETWORK_LEFT = "You have left this network. Your messages are still here."
 
 
 def component_versions() -> dict[str, str]:
@@ -42,12 +54,18 @@ def component_versions() -> dict[str, str]:
 
 
 class HermitApplication:
-    """One open profile.
+    """One open network profile.
 
     Usage: :meth:`open`, then :meth:`create_profile` on first launch, then :meth:`start`, and
     finally :meth:`close`. Both the desktop interface and ``tools/network_probe.py`` use it.
+
+    Another profile can only be used after a restart, because Reticulum runs once per process.
     """
 
+    #: All profiles, and the preferences that do not depend on the network.
+    _profiles: ProfileService | None = None
+    #: The profile that is open. It keeps its values from the start of the program.
+    network_profile: NetworkProfile
     settings: SettingsService
     contacts: ContactService
     messaging: MessagingService
@@ -60,36 +78,53 @@ class HermitApplication:
         log_to_file: bool = False,
         timings: OutboundTimings | None = None,
     ) -> None:
-        self.paths = paths
+        #: Locations of the open profile. Until it is known, those of the original one.
+        self.paths = AppPaths(paths.home)
         self.events = EventBus()
         self._debug = debug
         self._log_to_file = log_to_file
         self._timings = timings
         self._lock = ProfileLock(paths.lock_file)
-        self._identity_store = IdentityStore(paths.identity_file)
         self._identity: RNS.Identity | None = None
         self._database: Database | None = None
         self._lxmf: LxmfService | None = None
         self._network: NetworkController | None = None
         self._active_network_config: NetworkConfig | None = None
+        #: Shown instead of the state of the network if the network is not started at all.
+        self._offline_status: NetworkStatus | None = None
         self._services_running = False
 
     # --- Startup ----------------------------------------------------------------------------------
 
     def open(self) -> None:
-        """Lock the profile, open the database and load an existing identity."""
+        """Lock the data directory, and open the selected profile and its identity."""
         self.paths.create_directories()
         self._lock.acquire()
         try:
             if self._log_to_file:
                 # Only now: the log file must not be written or rotated by two processes.
                 configure_logging(self.paths.log_file, debug=self._debug)
+            self._profiles = ProfileService(self.paths)
+            self.profiles.finish_deletions()
+            self._open_paths(self.profiles.selected)
             self._database = Database(self.paths.database_file)
             self.settings = SettingsService(SettingsRepository(self._database))
             self._load_identity()
         except BaseException:
             self.close()
             raise
+
+    def _open_paths(self, profile: NetworkProfile) -> None:
+        self.network_profile = profile
+        self.paths = self.profiles.paths_of(profile)
+        # Every profile is complete from the beginning, except for the original one.
+        if not profile.is_original and not self.paths.database_file.exists():
+            raise StorageError(
+                f"The data of the network profile “{profile.display_name}” are missing:\n"
+                f"{self.paths.root}\n\nHermit has not connected to any other network."
+            )
+        self.paths.create_directories()
+        log.info("Opening a profile (%s)", profile.mode)
 
     @property
     def needs_profile(self) -> bool:
@@ -100,7 +135,7 @@ class HermitApplication:
         """Finish the first launch. An identity that already exists is always kept."""
         name = validate_name(display_name)
         if self._identity is None:
-            self._identity = self._identity_store.create()
+            self._identity = IdentityStore(self.paths.identity_file).create()
         self.settings.update(display_name=name, lxmf_address=delivery_address(self._identity))
         return self.profile
 
@@ -120,23 +155,58 @@ class HermitApplication:
     def start(self, network: NetworkConfig | None = None) -> None:
         """Start all services. The network comes up in the background.
 
-        ``network`` replaces the saved network settings for this session only.
+        ``network`` replaces the saved network settings for this session only. That is not
+        possible for a private network, because it must not get another interface.
         """
+        if network is not None and self.network_profile.mode is not NetworkMode.PUBLIC:
+            raise ValidationError("Only the public profile can use other network settings.")
         self._start_services()
-        config = network or NetworkConfig.from_settings(self.settings.current)
+        config, problem = self._saved_network_config()
+        if network is not None:
+            config, problem = network, None
         self._active_network_config = config
-        self._start_network(config)
+        if problem is None:
+            self._start_network(config)
+        else:
+            log.warning("The network is not started")
+            has_left = self.network_profile.state is ProfileState.LEFT
+            self._offline_status = NetworkStatus(
+                NetworkPhase.STOPPED if has_left else NetworkPhase.ERROR,
+                error=problem,
+                mode=self.network_profile.mode,
+            )
+
+    def _saved_network_config(self) -> tuple[NetworkConfig, str | None]:
+        """Return the stored settings of the open profile, and why they cannot be used."""
+        profile = self.profiles.get(self.network_profile.id)
+        password, problem = None, None
+        if profile.state is ProfileState.LEFT:
+            problem = NETWORK_LEFT
+        elif profile.is_private:
+            try:
+                password = self.profiles.password(profile.id)
+            except CredentialError as exc:
+                problem = exc.user_message
+        return NetworkConfig.for_profile(profile, self.settings.current, password), problem
 
     def _start_services(self) -> None:
         assert self._database is not None
         database, publish = self._database, self.events.publish
         contacts = ContactRepository(database)
         messages = MessageRepository(database)
+        blocked = BlockedUserRepository(database)
         self.contacts = ContactService(
-            database, contacts, messages, self.profile.lxmf_address, publish
+            database, contacts, messages, blocked, self.profile.lxmf_address, publish
         )
         self.messaging = MessagingService(
-            database, contacts, messages, QuarantineRepository(database), publish, self._timings
+            database,
+            contacts,
+            messages,
+            QuarantineRepository(database),
+            blocked,
+            lambda: self.settings.current.message_policy,
+            publish,
+            self._timings,
         )
         self.messaging.start()
         self._services_running = True
@@ -155,9 +225,12 @@ class HermitApplication:
         self._network = NetworkController(
             manager=ReticulumManager(self.paths.reticulum_dir, config, debug=self._debug),
             lxmf=self._lxmf,
-            ignored=self.contacts.ignored_addresses,
+            mode=config.mode,
+            ignored=self.contacts.blocked_addresses,
+            auto_announce=lambda: self.settings.current.auto_announce,
             on_status=lambda status: publish(NetworkStatusChanged(status)),
             on_ready=self._connect_services,
+            on_announced=self._on_announced,
         )
         self._network.start()
 
@@ -165,14 +238,18 @@ class HermitApplication:
 
     @property
     def network_status(self) -> NetworkStatus:
-        return self._network.status if self._network else NetworkStatus()
+        if self._network is not None:
+            return self._network.status
+        return self._offline_status or NetworkStatus(mode=self.network_profile.mode)
 
     @property
     def restart_required(self) -> bool:
-        """True if saved network settings differ from the ones in use."""
-        return self._active_network_config is not None and (
-            NetworkConfig.from_settings(self.settings.current) != self._active_network_config
-        )
+        """True if another profile is selected, or its network settings have been changed."""
+        if self._active_network_config is None:
+            return False
+        if self.profiles.preferences.current.active_profile != self.network_profile.id:
+            return True
+        return self._saved_network_config()[0] != self._active_network_config
 
     def update_settings(self, **changes: object) -> Settings:
         settings = self.settings.update(**changes)
@@ -180,10 +257,28 @@ class HermitApplication:
             self._lxmf.set_display_name(settings.display_name)
         return settings
 
+    @property
+    def profiles(self) -> ProfileService:
+        assert self._profiles is not None
+        return self._profiles
+
+    @property
+    def preferences(self) -> Preferences:
+        return self.profiles.preferences.current
+
+    def update_preferences(self, **changes: object) -> Preferences:
+        return self.profiles.preferences.update(**changes)
+
     def announce(self) -> None:
-        """Announce the local address now. Raises ``NetworkError`` if that is not possible."""
-        if self._network is not None:
-            self._network.announce_now()
+        """Announce the local address once. Raises ``NetworkError`` if that is not possible."""
+        if self._network is None:
+            raise NetworkError(NOBODY_CONNECTED)
+        self._network.announce_now()
+
+    def _on_announced(self) -> None:
+        now = time.time()
+        self.settings.update(last_announced_at=now)
+        self.events.publish(AddressAnnounced(now))
 
     # --- Shutdown ---------------------------------------------------------------------------------
 
@@ -202,14 +297,18 @@ class HermitApplication:
             self._database.close()
             self._database = None
             log.info("Profile closed")
+        if self._profiles is not None:
+            self._profiles.close()
+            self._profiles = None
         self._lock.release()
 
     # --- Internal ---------------------------------------------------------------------------------
 
     def _load_identity(self) -> None:
         known_address = self.settings.current.lxmf_address
-        if self._identity_store.exists:
-            self._identity = self._identity_store.load()
+        store = IdentityStore(self.paths.identity_file)
+        if store.exists:
+            self._identity = store.load()
             if known_address and delivery_address(self._identity) != known_address:
                 raise IdentityStoreError(
                     "The identity file does not belong to this Hermit profile.\n\n"

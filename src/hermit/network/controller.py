@@ -5,8 +5,9 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 
-from hermit.core.errors import HermitError
+from hermit.core.errors import HermitError, NetworkError
 from hermit.models.network import NetworkPhase, NetworkStatus, TcpState
+from hermit.models.network_profile import NetworkMode
 from hermit.network import rns_compat
 from hermit.network.lxmf_service import LxmfService
 from hermit.network.reticulum_manager import ReticulumManager
@@ -14,10 +15,14 @@ from hermit.network.reticulum_manager import ReticulumManager
 log = logging.getLogger(__name__)
 
 _POLL_SECONDS = 1.0
+NOBODY_CONNECTED = (
+    "Nobody is connected right now, so nobody would receive the announcement. Try again when "
+    "the network is connected."
+)
 
 
 class AnnouncePolicy:
-    """Decides when the local address is announced automatically.
+    """Decides when the local address is announced, if the user has switched that on.
 
     The address is announced after start, when a new connection makes new nodes reachable, and
     otherwise every few hours. The announcement after a new connection matters: a transport
@@ -38,6 +43,7 @@ class AnnouncePolicy:
         self._pending = False
         self._had_tcp = False
         self._had_peers = False
+        self._members = 0
 
     def announced(self, now: float) -> None:
         # Longer than the longest pause, or the pause itself would count as a quiet period.
@@ -51,9 +57,14 @@ class AnnouncePolicy:
     def is_due(self, status: NetworkStatus, now: float) -> bool:
         has_tcp = status.tcp.state is TcpState.CONNECTED
         has_peers = status.lan.peers > 0
-        if (has_tcp and not self._had_tcp) or (has_peers and not self._had_peers):
+        members = status.host.members
+        if (
+            (has_tcp and not self._had_tcp)
+            or (has_peers and not self._had_peers)
+            or members > self._members
+        ):
             self._pending = True
-        self._had_tcp, self._had_peers = has_tcp, has_peers
+        self._had_tcp, self._had_peers, self._members = has_tcp, has_peers, members
 
         if not (status.address_ready and status.has_evidence_of_peers):
             return False
@@ -74,16 +85,22 @@ class NetworkController:
         self,
         manager: ReticulumManager,
         lxmf: LxmfService,
+        mode: NetworkMode,
         ignored: Callable[[], Iterable[str]],
+        auto_announce: Callable[[], bool],
         on_status: Callable[[NetworkStatus], None],
         on_ready: Callable[[], None],
+        on_announced: Callable[[], None],
     ) -> None:
         self._manager = manager
         self._lxmf = lxmf
+        self._mode = mode
         self._ignored = ignored
+        self._auto_announce = auto_announce
         self._on_status = on_status
         self._on_ready = on_ready
-        self._status = NetworkStatus()
+        self._on_announced = on_announced
+        self._status = NetworkStatus(mode=mode)
         self._policy = AnnouncePolicy()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="hermit-network", daemon=True)
@@ -104,8 +121,15 @@ class NetworkController:
                 log.error("The network thread did not stop in time")
 
     def announce_now(self) -> None:
+        """Announce once because the user asked for it. Raises ``NetworkError`` on failure."""
+        if not self._status.has_neighbours:
+            raise NetworkError(NOBODY_CONNECTED)
+        self._announce()
+
+    def _announce(self) -> None:
         self._lxmf.announce()
         self._policy.announced(time.monotonic())
+        self._on_announced()
 
     def _run(self) -> None:
         self._on_status(self._status)
@@ -123,15 +147,18 @@ class NetworkController:
             log.exception("The network thread failed")
             self._fail("The network stopped because of an unexpected error. See the log file.")
         finally:
+            # Also after an error: nothing may stay connected that Hermit does not control.
             rns_compat.shut_down(self._lxmf.router)
             log.info("Network stopped")
 
     def _poll(self) -> None:
+        self._manager.poll()
         self._set_status(self._read_status())
-        now = time.monotonic()
-        if self._policy.is_due(self._status, now):
-            self._lxmf.announce()
-            self._policy.announced(now)
+        if self._auto_announce() and self._policy.is_due(self._status, time.monotonic()):
+            try:
+                self._announce()
+            except NetworkError as exc:  # The connection was lost a moment ago.
+                log.info("Not announced: %s", exc)
 
     def _read_status(self) -> NetworkStatus:
         return NetworkStatus(
@@ -139,6 +166,9 @@ class NetworkController:
             lan=self._manager.lan_status(),
             tcp=self._manager.tcp_status(),
             address_ready=self._lxmf.address_ready,
+            mode=self._mode,
+            host=self._manager.host_status(),
+            membership=self._manager.membership(),
         )
 
     def _set_status(self, status: NetworkStatus) -> None:
@@ -147,6 +177,4 @@ class NetworkController:
             self._on_status(status)
 
     def _fail(self, message: str) -> None:
-        self._set_status(NetworkStatus(phase=NetworkPhase.ERROR, error=message))
-        # Keep the thread alive so that shutdown always happens in the same place.
-        self._stop.wait()
+        self._set_status(NetworkStatus(NetworkPhase.ERROR, error=message, mode=self._mode))

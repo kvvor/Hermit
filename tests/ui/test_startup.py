@@ -4,7 +4,6 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from dataclasses import fields
 
 import pytest
 from PySide6.QtCore import QRect, QSize, Qt
@@ -14,8 +13,8 @@ from PySide6.QtWidgets import QApplication, QCheckBox
 from fakes import OfflineApplication
 from hermit import resources
 from hermit.config.paths import AppPaths
-from hermit.config.settings import Settings
-from hermit.config.start_preferences import StartPreferences, read_start_preferences
+from hermit.config.settings import Preferences
+from hermit.config.start_preferences import read_preferences
 from hermit.core.errors import StorageError
 from hermit.ui.animations import startup_animation as timeline
 from hermit.ui.animations.startup_animation import StartupAnimation
@@ -174,22 +173,16 @@ def test_title_is_centered_below_the_logo(pictures):
 # --- Preferences ------------------------------------------------------------------------------
 
 
-def test_start_preferences_have_the_names_and_defaults_of_the_settings():
-    settings = Settings()
-    for field in fields(StartPreferences):
-        assert getattr(settings, field.name) == field.default
-
-
 def test_start_preferences_are_read_from_a_closed_and_from_an_open_profile(tmp_path, qapp):
     paths = AppPaths(tmp_path / "Профиль #1 %20")
-    assert read_start_preferences(paths.database_file) == StartPreferences()
+    assert read_preferences(paths) == Preferences()
     app = OfflineApplication(paths)
     app.open()
-    app.update_settings(startup_animation=False, grain_enabled=False)
-    expected = StartPreferences(startup_animation=False, grain_enabled=False)
-    assert read_start_preferences(paths.database_file) == expected
+    app.update_preferences(startup_animation=False, grain_enabled=False)
+    expected = Preferences(startup_animation=False, grain_enabled=False)
+    assert read_preferences(paths) == expected
     app.close()
-    assert read_start_preferences(paths.database_file) == expected
+    assert read_preferences(paths) == expected
 
 
 def test_stored_value_of_the_removed_option_has_no_effect(paths, begin, qtbot):
@@ -197,8 +190,8 @@ def test_stored_value_of_the_removed_option_has_no_effect(paths, begin, qtbot):
     with sqlite3.connect(paths.database_file) as raw:
         raw.execute("INSERT INTO settings (key, value) VALUES ('reduce_motion', '1')")
     raw.close()
-    preferences = read_start_preferences(paths.database_file)
-    assert preferences == StartPreferences()
+    preferences = read_preferences(paths)
+    assert preferences == Preferences()
     startup = begin(paths, preferences)
     qtbot.waitUntil(lambda: startup.splash._timeline.currentTime() > 300, timeout=3000)
     assert not startup.splash.is_finished
@@ -215,11 +208,13 @@ def test_appearance_page_has_exactly_two_options(window):
 
 
 def test_damaged_database_does_not_stop_the_animation(tmp_path):
-    file = tmp_path / "hermit.db"
-    file.write_bytes(b"this is not a database" * 100)
-    before = file.read_bytes()
-    assert read_start_preferences(file) == StartPreferences()
-    assert file.read_bytes() == before
+    paths = AppPaths(tmp_path)
+    paths.create_directories()
+    for file in (paths.database_file, paths.registry_file):
+        file.write_bytes(b"this is not a database" * 100)
+        before = file.read_bytes()
+        assert read_preferences(paths) == Preferences()
+        assert file.read_bytes() == before
 
 
 def test_reticulum_is_not_loaded_before_the_animation():
@@ -325,7 +320,7 @@ def begin(qtbot):
     running = []
 
     def begin(paths, preferences=None, **options):
-        startup = OfflineStartup(paths, preferences or StartPreferences(), **options)
+        startup = OfflineStartup(paths, preferences or Preferences(), **options)
         startup.windows = []
         startup.window_created.connect(startup.windows.append)
         running.append(startup)
@@ -402,7 +397,7 @@ def test_animation_keeps_moving_while_the_start_is_slow(paths, begin, qtbot):
 
 
 def test_disabled_animation_opens_the_window_directly(paths, begin, qtbot):
-    startup = begin(paths, StartPreferences(startup_animation=False))
+    startup = begin(paths, Preferences(startup_animation=False))
     assert startup.splash is None
     with qtbot.waitSignal(startup.completed, timeout=3000):
         pass
@@ -418,7 +413,7 @@ def test_start_error_ends_the_animation_and_is_reported(paths, begin, qtbot, ani
     def fail():
         raise error
 
-    startup = OfflineStartup(paths, StartPreferences(startup_animation=animated), fail)
+    startup = OfflineStartup(paths, Preferences(startup_animation=animated), fail)
     with qtbot.waitSignal(startup.failed, timeout=3000) as failed:
         startup.begin()
     assert text in failed.args[0]
@@ -433,7 +428,7 @@ def test_failure_of_the_main_window_ends_the_animation(paths, begin, qtbot, anim
         raise RuntimeError("bug")
 
     monkeypatch.setattr("hermit.ui.main_window.MainWindow.__init__", fail)
-    startup = OfflineStartup(paths, StartPreferences(startup_animation=animated))
+    startup = OfflineStartup(paths, Preferences(startup_animation=animated))
     with qtbot.waitSignal(startup.failed, timeout=6000) as failed:
         startup.begin()
     assert "log file" in failed.args[0]
@@ -460,6 +455,6 @@ def test_option_in_the_settings_is_saved(window, app):
     checkbox = window.settings_dialog.animation_checkbox
     assert checkbox.isChecked()
     checkbox.click()
-    assert not read_start_preferences(app.paths.database_file).startup_animation
+    assert not read_preferences(app.paths).startup_animation
     checkbox.click()
-    assert read_start_preferences(app.paths.database_file).startup_animation
+    assert read_preferences(app.paths).startup_animation

@@ -7,6 +7,8 @@ presence mechanism, and Hermit does not pretend that it has.
 from dataclasses import dataclass, field
 from enum import StrEnum
 
+from hermit.models.network_profile import NetworkMode
+
 
 class NetworkPhase(StrEnum):
     """Lifecycle of the network stack inside this process."""
@@ -24,6 +26,19 @@ class TcpState(StrEnum):
     DISCONNECTED = "disconnected"
 
 
+class Membership(StrEnum):
+    """What is known about the access data of a private network."""
+
+    #: This is not a private network.
+    NOT_USED = "not_used"
+    #: Nobody has answered yet who could confirm them.
+    UNKNOWN = "unknown"
+    #: Somebody is connected, but a check was not answered. The access data may be wrong.
+    NOT_VERIFIED = "not_verified"
+    #: Another member has proven that it uses the same identifier and password.
+    VERIFIED = "verified"
+
+
 class NetworkState(StrEnum):
     """Single headline state for the status indicator."""
 
@@ -32,6 +47,9 @@ class NetworkState(StrEnum):
     TCP_CONNECTING = "tcp_connecting"
     TCP_CONNECTED = "tcp_connected"
     TCP_DISCONNECTED = "tcp_disconnected"
+    HOSTING = "hosting"
+    PRIVATE_VERIFIED = "private_verified"
+    PRIVATE_NOT_VERIFIED = "private_not_verified"
     UNAVAILABLE = "unavailable"
     ERROR = "error"
 
@@ -54,6 +72,22 @@ class TcpStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class HostStatus:
+    """The listener of a private network that is hosted by this computer."""
+
+    enabled: bool = False
+    listening: bool = False
+    endpoint: str | None = None
+    #: Open TCP connections, no matter whose.
+    clients: int = 0
+    #: Connections whose other side has proven that it is a member.
+    members: int = 0
+    #: Connections that only sent data with a wrong access code.
+    rejected: int = 0
+    problem: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class NetworkStatus:
     phase: NetworkPhase = NetworkPhase.INITIALIZING
     lan: LanStatus = field(default_factory=LanStatus)
@@ -62,6 +96,9 @@ class NetworkStatus:
     #: False while the one-time proof of work for the local address is being computed. Other
     #: nodes cannot discover this address before it is finished.
     address_ready: bool = False
+    mode: NetworkMode = NetworkMode.PUBLIC
+    host: HostStatus = field(default_factory=HostStatus)
+    membership: Membership = Membership.NOT_USED
 
     @property
     def headline(self) -> NetworkState:
@@ -71,6 +108,12 @@ class NetworkStatus:
             return NetworkState.ERROR
         if self.phase is NetworkPhase.STOPPED:
             return NetworkState.UNAVAILABLE
+        if self.membership is Membership.VERIFIED:
+            return NetworkState.PRIVATE_VERIFIED
+        if self.host.listening:
+            return NetworkState.HOSTING
+        if self.membership is Membership.NOT_VERIFIED:
+            return NetworkState.PRIVATE_NOT_VERIFIED
         if self.tcp.state is TcpState.CONNECTED:
             return NetworkState.TCP_CONNECTED
         if self.lan.active:
@@ -85,12 +128,23 @@ class NetworkStatus:
     def has_interface(self) -> bool:
         """True if at least one interface can currently carry packets."""
         return self.phase is NetworkPhase.RUNNING and (
-            self.lan.active or self.tcp.state is TcpState.CONNECTED
+            self.lan.active or self.tcp.state is TcpState.CONNECTED or self.host.listening
+        )
+
+    @property
+    def has_neighbours(self) -> bool:
+        """True if somebody is connected who would receive a packet."""
+        return self.phase is NetworkPhase.RUNNING and (
+            self.lan.peers > 0 or self.tcp.state is TcpState.CONNECTED or self.host.clients > 0
         )
 
     @property
     def has_evidence_of_peers(self) -> bool:
-        """True only if another Reticulum node has actually been observed."""
-        return self.phase is NetworkPhase.RUNNING and (
-            self.lan.peers > 0 or self.tcp.state is TcpState.CONNECTED
-        )
+        """True only if another Reticulum node of the same network has actually been observed.
+
+        In a private network a connection alone proves nothing: the other side may use another
+        password and ignore everything.
+        """
+        if self.membership is Membership.NOT_USED:
+            return self.has_neighbours
+        return self.phase is NetworkPhase.RUNNING and self.membership is Membership.VERIFIED

@@ -48,6 +48,13 @@ class NetworkStatusChanged:
     status: NetworkStatus
 
 
+@dataclass(frozen=True, slots=True)
+class AddressAnnounced:
+    """Hermit has sent an announcement of the local address."""
+
+    at: float
+
+
 Event = (
     MessageAdded
     | MessageUpdated
@@ -55,6 +62,7 @@ Event = (
     | QuarantineChanged
     | InvalidMessageRejected
     | NetworkStatusChanged
+    | AddressAnnounced
 )
 Subscriber = Callable[[Event], None]
 

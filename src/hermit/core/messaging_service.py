@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import Callable
 
+from hermit.config.settings import MessagePolicy
 from hermit.core.errors import ValidationError
 from hermit.core.events import (
     ConversationsChanged,
@@ -20,6 +21,7 @@ from hermit.models.contact import ContactState
 from hermit.models.message import Conversation, IncomingMessage, Message, SignatureState
 from hermit.storage.database import Database
 from hermit.storage.repositories import (
+    BlockedUserRepository,
     ContactRepository,
     MessageRepository,
     QuarantineRepository,
@@ -45,6 +47,8 @@ class MessagingService:
         contacts: ContactRepository,
         messages: MessageRepository,
         quarantine: QuarantineRepository,
+        blocked: BlockedUserRepository,
+        policy: Callable[[], MessagePolicy],
         publish: Callable[[Event], None],
         timings: OutboundTimings | None = None,
     ) -> None:
@@ -52,6 +56,8 @@ class MessagingService:
         self._contacts = contacts
         self._messages = messages
         self._quarantine = quarantine
+        self._blocked = blocked
+        self._policy = policy
         self._publish = publish
         self._transport: MessageTransport | None = None
         self._incoming_lock = threading.Lock()
@@ -112,6 +118,8 @@ class MessagingService:
         contact = self._contacts.by_address(address)
         if contact is None or contact.state is not ContactState.ACCEPTED:
             raise ValidationError("Add this address to your contacts before you reply.")
+        if self._blocked.contains(address):
+            raise ValidationError("You have blocked this user. Unblock them before you write.")
 
     # --- Incoming (called on network threads) ------------------------------------------------
 
@@ -140,16 +148,20 @@ class MessagingService:
             log.info("Ignored an LXMF message without text")
             return
         address = incoming.source_address
-        contact = self._contacts.by_address(address)
-        if contact is not None and contact.state is ContactState.IGNORED:
+        if not self._is_welcome(address):
             return
         with self._db.transaction():
-            if contact is None:
-                if len(self._contacts.with_state(ContactState.REQUEST)) >= MAX_REQUESTS:
-                    log.warning("Discarded a message request: too many open requests")
+            if self._contacts.by_address(address) is None:
+                if self._contacts.count_strangers() >= MAX_REQUESTS:
+                    log.warning("Discarded a message of a stranger: there are too many")
                     return
+                everyone = self._policy() is MessagePolicy.EVERYONE
                 self._contacts.save(
-                    address, short_address(address), ContactState.REQUEST, received_at
+                    address,
+                    short_address(address),
+                    ContactState.ACCEPTED if everyone else ContactState.REQUEST,
+                    received_at,
+                    is_automatic=everyone,
                 )
             message = self._messages.add_incoming(
                 peer=address,
@@ -166,12 +178,24 @@ class MessagingService:
         self._publish(MessageAdded(message))
         self._publish(ConversationsChanged())
 
+    def _is_welcome(self, address: str) -> bool:
+        """Apply the privacy settings to the address of a sender.
+
+        The message has already reached this computer, and LXMF has confirmed that to the
+        sender. All that Hermit can do is to discard it.
+        """
+        if self._blocked.contains(address):
+            return False
+        if self._policy() is not MessagePolicy.CONTACTS:
+            return True
+        contact = self._contacts.by_address(address)
+        return contact is not None and contact.state is ContactState.ACCEPTED
+
     # --- Quarantine ---------------------------------------------------------------------------
 
     def _hold_back(self, incoming: IncomingMessage) -> None:
         source = incoming.source_address
-        contact = self._contacts.by_address(source)
-        if contact is not None and contact.state is ContactState.IGNORED:
+        if not self._is_welcome(source):
             return
         if (
             self._quarantine.count() >= MAX_QUARANTINED

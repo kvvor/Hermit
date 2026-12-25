@@ -203,7 +203,7 @@ class SettingsDialog(QDialog):
     def _appearance_page(self) -> QWidget:
         self.grain_checkbox = QCheckBox(strings.GRAIN, checked=self._appearance.grain)
         self.animation_checkbox = QCheckBox(
-            strings.STARTUP_ANIMATION, checked=self._app.settings.current.startup_animation
+            strings.STARTUP_ANIMATION, checked=self._app.preferences.startup_animation
         )
         for checkbox in (self.grain_checkbox, self.animation_checkbox):
             checkbox.toggled.connect(self._apply_appearance)
@@ -299,7 +299,7 @@ class SettingsDialog(QDialog):
     def _apply_appearance(self) -> None:
         grain = self.grain_checkbox.isChecked()
         self._appearance.set_grain(grain)
-        self._app.update_settings(
+        self._app.update_preferences(
             grain_enabled=grain, startup_animation=self.animation_checkbox.isChecked()
         )
 

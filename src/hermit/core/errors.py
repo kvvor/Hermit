@@ -37,6 +37,10 @@ class IdentityStoreError(HermitError):
     """The identity file cannot be used. It is never overwritten in this case."""
 
 
+class CredentialError(HermitError):
+    """The password of a private network is missing or cannot be decrypted."""
+
+
 class StorageError(HermitError):
     """The local database could not be opened or written."""
 

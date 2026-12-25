@@ -77,12 +77,12 @@ def test_history_is_deleted_only_on_explicit_request(services):
     assert len(services.messaging.history(BOB, 10)) == 1
 
 
-def test_ignored_sender_is_hidden_and_can_be_added_again(services):
+def test_blocked_sender_is_hidden_and_can_be_added_again(services):
     services.connect()
     services.messaging.handle_incoming(incoming(ALICE))
-    services.contacts.ignore(ALICE)
+    services.contacts.block(ALICE)
     assert services.transport.ignored == {ALICE}
-    assert services.contacts.ignored_addresses() == [ALICE]
+    assert services.contacts.blocked_addresses() == [ALICE]
     assert services.messaging.conversations() == []
 
     services.messaging.handle_incoming(incoming(ALICE, message_id="m2"))

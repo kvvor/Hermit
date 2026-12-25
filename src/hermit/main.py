@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication
 
 from hermit import APP_NAME, DISPLAY_VERSION, resources
 from hermit.config.paths import AppPaths
-from hermit.config.start_preferences import read_start_preferences
+from hermit.config.start_preferences import read_preferences
 from hermit.core.errors import HermitError
 from hermit.ui import strings, theme
 from hermit.ui.startup import Startup
@@ -58,7 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     install_exception_hooks()
 
     paths = AppPaths.resolve(arguments.data_dir)
-    startup = Startup(paths, read_start_preferences(paths.database_file), debug=arguments.debug)
+    startup = Startup(paths, read_preferences(paths), debug=arguments.debug)
     startup.window_created.connect(_report_unexpected_errors)
     startup.failed.connect(_show_start_error)
     _allow_ctrl_c(qt)

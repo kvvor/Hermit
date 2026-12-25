@@ -4,11 +4,12 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
 from hermit.core.errors import StorageError
+from hermit.storage import migrations
 from hermit.storage.migrations import migrate
 
 log = logging.getLogger(__name__)
@@ -25,7 +26,12 @@ class Database:
     are short, which makes this simpler and safer than one connection per callback thread.
     """
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, schema: tuple[tuple[str, ...], ...] | None = None) -> None:
+        """Open or create the file and bring it to the newest version of ``schema``.
+
+        ``schema`` is a tuple from :mod:`hermit.storage.migrations`, by default the one of a
+        network profile. A copy of the file is kept before existing data is converted.
+        """
         self._lock = threading.RLock()
         self._depth = 0
         self._connection: sqlite3.Connection | None = None
@@ -43,7 +49,24 @@ class Database:
             # A delivery proof has already been sent when a message is stored, so a commit
             # must survive a power failure.
             connection.execute("PRAGMA synchronous = FULL")
-            migrate(connection)
+            # Deleted messages and passwords are overwritten instead of only being unlinked.
+            connection.execute("PRAGMA secure_delete = ON")
+            backup: list[Path] = []
+            try:
+                migrate(
+                    connection,
+                    schema or migrations.MIGRATIONS,
+                    lambda version: backup.append(_back_up(connection, path, version)),
+                )
+            except sqlite3.Error as exc:
+                if not backup:
+                    raise
+                log.error("The database could not be converted: %s", exc)
+                raise StorageError(
+                    "The message database could not be converted for this version of Hermit. "
+                    "Nothing was changed, and the previous version of Hermit can still use "
+                    f"it.\n\nDatabase: {path}\nCopy: {backup[0]}"
+                ) from exc
         except sqlite3.Error as exc:
             if connection is not None:
                 connection.close()
@@ -121,3 +144,27 @@ class Database:
                     "The local message database is locked by another program. Try again."
                 ) from exc
             raise StorageError("The local message database could not be used.") from exc
+
+
+def backup_file(path: Path, version: int) -> Path:
+    """Where the copy of a database is kept that still has schema ``version``."""
+    return path.with_name(f"{path.name}.v{version}.bak")
+
+
+def _back_up(connection: sqlite3.Connection, path: Path, version: int) -> Path:
+    """Copy the open database with SQLite itself, which includes its write-ahead log."""
+    target = backup_file(path, version)
+    temporary = target.with_name(f"{target.name}.tmp")
+    try:
+        temporary.unlink(missing_ok=True)
+        with closing(sqlite3.connect(temporary)) as copy:
+            connection.backup(copy)
+        temporary.replace(target)
+    except (OSError, sqlite3.Error) as exc:
+        raise StorageError(
+            "The message database has to be converted for this version of Hermit, but the copy "
+            f"that is made first could not be saved:\n{target}\n\nNothing was changed. Check "
+            "the free disk space."
+        ) from exc
+    log.info("A copy of the database with schema version %d was kept", version)
+    return target

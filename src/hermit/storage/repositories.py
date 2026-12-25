@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from hermit.models.contact import Contact, ContactState
+from hermit.models.contact import BlockedUser, Contact, ContactState
 from hermit.models.message import Conversation, DeliveryStatus, Direction, Message
 from hermit.storage.database import Database
 
@@ -41,16 +41,31 @@ class ContactRepository:
         )
         return [_contact(row) for row in rows]
 
-    def save(self, address: str, name: str, state: ContactState, now: float) -> Contact:
+    def count_strangers(self) -> int:
+        """Entries that were created by incoming messages and not by the user."""
+        row = self._db.query_one(
+            "SELECT COUNT(*) AS n FROM contacts WHERE contact_state = 'request' OR is_automatic"
+        )
+        return row["n"] if row else 0
+
+    def save(
+        self,
+        address: str,
+        name: str,
+        state: ContactState,
+        now: float,
+        *,
+        is_automatic: bool = False,
+    ) -> Contact:
         """Insert the contact, or update its name and state if the address exists."""
         with self._db.transaction():
             self._db.execute(
-                "INSERT INTO contacts "
-                "(lxmf_address, display_name, created_at, updated_at, contact_state) "
-                "VALUES (?, ?, ?, ?, ?) "
+                "INSERT INTO contacts (lxmf_address, display_name, created_at, updated_at, "
+                "contact_state, is_automatic) VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT (lxmf_address) DO UPDATE SET display_name = excluded.display_name, "
-                "updated_at = excluded.updated_at, contact_state = excluded.contact_state",
-                (address, name, now, now, state),
+                "updated_at = excluded.updated_at, contact_state = excluded.contact_state, "
+                "is_automatic = excluded.is_automatic",
+                (address, name, now, now, state, is_automatic),
             )
             contact = self.by_address(address)
         assert contact is not None
@@ -58,6 +73,33 @@ class ContactRepository:
 
     def delete(self, address: str) -> bool:
         return self._db.execute("DELETE FROM contacts WHERE lxmf_address = ?", (address,)) > 0
+
+
+class BlockedUserRepository:
+    def __init__(self, database: Database) -> None:
+        self._db = database
+
+    def add(self, address: str, now: float) -> None:
+        self._db.execute(
+            "INSERT INTO blocked_users (address, created_at) VALUES (?, ?) "
+            "ON CONFLICT (address) DO NOTHING",
+            (address, now),
+        )
+
+    def remove(self, address: str) -> None:
+        self._db.execute("DELETE FROM blocked_users WHERE address = ?", (address,))
+
+    def contains(self, address: str) -> bool:
+        row = self._db.query_one("SELECT 1 FROM blocked_users WHERE address = ?", (address,))
+        return row is not None
+
+    def all(self) -> list[BlockedUser]:
+        rows = self._db.query(
+            "SELECT b.address, b.created_at, c.display_name FROM blocked_users b "
+            "LEFT JOIN contacts c ON c.lxmf_address = b.address "
+            "ORDER BY c.display_name IS NULL, c.display_name COLLATE NOCASE, b.address"
+        )
+        return [BlockedUser(row["address"], row["display_name"], row["created_at"]) for row in rows]
 
 
 class MessageRepository:
@@ -185,7 +227,7 @@ class MessageRepository:
     def conversations(self) -> list[Conversation]:
         """All contacts plus every address with history, most recent first.
 
-        Ignored senders are left out. History without a contact stays visible so that
+        Blocked users are left out. History without a contact stays visible so that
         removing a contact never hides messages.
         """
         rows = self._db.query(
@@ -204,7 +246,7 @@ class MessageRepository:
             LEFT JOIN messages m ON m.id = (
                 SELECT id FROM messages WHERE peer_address = p.address
                 ORDER BY {_LOCAL_TIME} DESC, id DESC LIMIT 1)
-            WHERE c.contact_state IS NULL OR c.contact_state <> 'ignored'
+            WHERE p.address NOT IN (SELECT address FROM blocked_users)
             ORDER BY last_time IS NULL, last_time DESC, c.display_name COLLATE NOCASE
             """  # noqa: S608 - only a local constant is interpolated
         )

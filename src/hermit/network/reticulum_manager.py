@@ -10,15 +10,22 @@ from RNS.Interfaces.Interface import Interface
 from RNS.Interfaces.TCPInterface import TCPClientInterface
 
 from hermit.core.errors import HermitError, NetworkError
-from hermit.models.network import LanStatus, TcpState, TcpStatus
+from hermit.models.network import HostStatus, LanStatus, Membership, TcpState, TcpStatus
+from hermit.models.network_profile import ConnectionType, NetworkMode
 from hermit.network import rns_compat
 from hermit.network.lan_devices import find_lan_devices
+from hermit.network.membership import MembershipCheck
 from hermit.network.network_config import (
     LAN_INTERFACE,
     TCP_INTERFACE,
     NetworkConfig,
     render_reticulum_config,
     write_reticulum_config,
+)
+from hermit.network.private_interfaces import (
+    NOT_PROTECTED,
+    add_private_interface,
+    everything_is_protected,
 )
 
 log = logging.getLogger(__name__)
@@ -32,9 +39,15 @@ NO_MULTICAST = (
     "No multicast traffic is received. A firewall or the network may block local discovery."
 )
 LAN_FAILED = "The local network interface could not be started."
+SHARED_INSTANCE = (
+    "Reticulum has joined another program on this computer although Hermit does not allow that. "
+    "The network was stopped."
+)
 
 #: AutoInterface needs a few seconds before the absence of multicast echoes means anything.
 _MULTICAST_GRACE_SECONDS = 15.0
+#: The address of a VPN only exists while the VPN is connected.
+_HOST_RETRY_SECONDS = 15.0
 
 
 class ReticulumManager:
@@ -49,13 +62,19 @@ class ReticulumManager:
         self._config = config
         self._debug = debug
         self._lan_problem: str | None = None
+        self._host_problem: str | None = None
+        self._private_interface: Interface | None = None
+        self._membership: MembershipCheck | None = None
+        self._next_host_attempt = 0.0
         self._started_at = 0.0
         self._running = False
 
     def start(self) -> None:
         """Start Reticulum. Blocks for several seconds and must not run on the GUI thread."""
         rns_compat.install(on_panic=self._interface_failed)
-        devices = self._select_lan_devices()
+        private = self._config.private
+        uses_lan = private.connection is ConnectionType.LAN if private else self._config.lan_enabled
+        devices = self._select_lan_devices() if uses_lan else None
         try:
             write_reticulum_config(self._directory, render_reticulum_config(self._config, devices))
             RNS.Reticulum(
@@ -72,18 +91,115 @@ class ReticulumManager:
             ) from exc
         self._started_at = time.monotonic()
         self._running = True
-        self._remove_failed_lan_interface()
+        instance = RNS.Reticulum.get_instance()
+        if instance.is_connected_to_shared_instance or instance.is_shared_instance:
+            raise NetworkError(SHARED_INSTANCE)
+        if self._config.mode is NetworkMode.PRIVATE:
+            self._start_private_network(devices or [])
+        else:
+            self._remove_failed_lan_interface()
         log.info(
-            "Reticulum %s started (local network: %s, TCP: %s)",
+            "Reticulum %s started (%s, local network: %s, TCP: %s)",
             RNS.__version__,
+            self._config.mode,
             "on" if devices else "off",
-            "on" if self._config.tcp_enabled else "off",
+            "on" if self._config.tcp_enabled or (private and private.endpoint) else "off",
         )
 
+    # --- Private networks -----------------------------------------------------------------------
+
+    def _start_private_network(self, devices: list[str]) -> None:
+        """Add the protected interface, and nothing if that is not possible."""
+        private = self._config.private
+        self.check_isolation()
+        if private is None:
+            log.warning("The access data of the private network are missing")
+        elif private.is_host:
+            if private.hosting_enabled:
+                self._try_to_host()
+        elif private.connection is ConnectionType.TCP_CLIENT or devices:
+            self._add_private(devices)
+
+    def _add_private(self, devices: list[str]) -> None:
+        private = self._config.private
+        assert private is not None
+        interface = add_private_interface(private, devices)
+        self.check_isolation()
+        self._private_interface = interface
+        is_lan = private.connection is ConnectionType.LAN
+        self._membership = MembershipCheck(
+            interface, answers=is_lan or private.is_host, asks=not private.is_host
+        )
+
+    def _try_to_host(self) -> None:
+        self._next_host_attempt = time.monotonic() + _HOST_RETRY_SECONDS
+        try:
+            self._add_private([])
+            self._host_problem = None
+        except NetworkError as exc:
+            self._host_problem = exc.user_message
+
+    def poll(self) -> None:
+        """Do what has to be done repeatedly while the network runs."""
+        if self._config.mode is not NetworkMode.PRIVATE:
+            return
+        self.check_isolation()
+        private = self._config.private
+        if (
+            private is not None
+            and private.is_host
+            and private.hosting_enabled
+            and self._private_interface is None
+            and time.monotonic() >= self._next_host_attempt
+        ):
+            self._try_to_host()
+
+    def check_isolation(self) -> None:
+        """Raise ``NetworkError`` if a private network has an unprotected interface."""
+        if self._config.mode is NetworkMode.PRIVATE and not everything_is_protected():
+            log.critical("An unprotected interface was found in a private network")
+            raise NetworkError(NOT_PROTECTED)
+
+    def membership(self) -> Membership:
+        if self._config.mode is not NetworkMode.PRIVATE:
+            return Membership.NOT_USED
+        if self._membership is None or self._config.private is None:
+            return Membership.UNKNOWN
+        if self._config.private.is_host:
+            return Membership.VERIFIED if self.host_status().members else Membership.UNKNOWN
+        connected = self.lan_status().peers > 0 or self.tcp_status().state is TcpState.CONNECTED
+        return self._membership.poll(connected=connected)
+
+    def host_status(self) -> HostStatus:
+        private = self._config.private
+        if private is None or not private.is_host:
+            return HostStatus()
+        interface = self._private_interface
+        if interface is None or not interface.online:
+            return HostStatus(
+                enabled=private.hosting_enabled,
+                endpoint=private.endpoint,
+                problem=self._host_problem,
+            )
+        clients = [client for client in list(interface.spawned_interfaces) if client.online]
+        # RNS 1.6 nodes introduce themselves on every new connection. The flag is only set if
+        # the access code of that packet was valid.
+        members = sum(1 for client in clients if client.synthesis_received)
+        rejected = sum(
+            1 for client in clients if client.ifac_violations and not client.synthesis_received
+        )
+        return HostStatus(True, True, private.endpoint, len(clients), members, rejected)
+
+    # --- State ------------------------------------------------------------------------------------
+
     def lan_status(self) -> LanStatus:
-        if not self._config.lan_enabled:
+        private = self._config.private
+        if private is not None and private.connection is ConnectionType.LAN:
+            interface = self._private_interface
+        elif self._config.lan_enabled:
+            interface = self._find(LAN_INTERFACE, AutoInterface)
+        else:
             return LanStatus()
-        interface = self._find(LAN_INTERFACE, AutoInterface)
         if interface is None or not interface.online:
             return LanStatus(enabled=True, problem=self._lan_problem)
         peers = interface.peer_count
@@ -101,10 +217,14 @@ class ReticulumManager:
         return LanStatus(enabled=True, active=True, peers=peers)
 
     def tcp_status(self) -> TcpStatus:
-        if not self._config.tcp_enabled:
+        private = self._config.private
+        if private is not None and private.connection is ConnectionType.TCP_CLIENT:
+            interface, endpoint = self._private_interface, private.endpoint
+        elif self._config.tcp_enabled:
+            interface = self._find(TCP_INTERFACE, TCPClientInterface)
+            endpoint = self._config.endpoint
+        else:
             return TcpStatus()
-        interface = self._find(TCP_INTERFACE, TCPClientInterface)
-        endpoint = self._config.endpoint
         if interface is None:
             return TcpStatus(TcpState.DISCONNECTED, endpoint)
         error = getattr(interface, "hermit_last_error", None)
@@ -115,8 +235,6 @@ class ReticulumManager:
         return TcpStatus(TcpState.DISCONNECTED, endpoint, error or "The connection was lost.")
 
     def _select_lan_devices(self) -> list[str] | None:
-        if not self._config.lan_enabled:
-            return None
         try:
             devices = find_lan_devices(self._config.lan_devices)
         except Exception:  # depends on OS network calls; TCP must still start

@@ -149,7 +149,7 @@ class ChatView(QWidget):
             return
         self._contact = self._contacts.get(address)
         state = self._contact.state if self._contact else None
-        if state is ContactState.IGNORED or (
+        if self._contacts.is_blocked(address) or (
             self._contact is None and not self._messaging.history(address, 1)
         ):
             self._close()
@@ -271,7 +271,7 @@ class ChatView(QWidget):
         dialog = ConfirmDialog(
             self.window(), strings.IGNORE_TITLE, strings.IGNORE_TEXT, strings.IGNORE
         )
-        dialog.confirmed.connect(lambda _: self._attempt(lambda: self._contacts.ignore(address)))
+        dialog.confirmed.connect(lambda _: self._attempt(lambda: self._contacts.block(address)))
         dialog.open()
 
     def _delete(self) -> None:

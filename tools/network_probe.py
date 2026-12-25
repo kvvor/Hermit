@@ -6,12 +6,21 @@ instance and the real message database of the selected data directory. Examples:
     python tools/network_probe.py --data-dir .hermit-a address
     python tools/network_probe.py --data-dir .hermit-a listen
     python tools/network_probe.py --data-dir .hermit-b send <ADDRESS> "Hello"
+
+Private networks work the same way after they have been created or joined. The password is read
+from the environment variable HERMIT_NETWORK_PASSWORD, because arguments are visible to others:
+
+    python tools/network_probe.py --data-dir .hermit-a create-network Friends friends-1 \\
+        --host 127.0.0.1:4242
+    python tools/network_probe.py --data-dir .hermit-b join-network Friends friends-1 \\
+        --connect 127.0.0.1:4242
 """
 
 import argparse
 import contextlib
 import json
 import logging
+import os
 import queue
 import sys
 import time
@@ -21,6 +30,7 @@ from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
 from hermit.core.errors import DuplicateContactError, HermitError, ValidationError
 from hermit.core.events import (
+    AddressAnnounced,
     Event,
     InvalidMessageRejected,
     MessageAdded,
@@ -29,7 +39,8 @@ from hermit.core.events import (
     QuarantineChanged,
 )
 from hermit.models.message import DeliveryStatus
-from hermit.models.network import NetworkPhase, NetworkStatus
+from hermit.models.network import Membership, NetworkPhase, NetworkStatus
+from hermit.models.network_profile import ConnectionType, NetworkMode
 from hermit.network.network_config import NetworkConfig
 from hermit.utils.logging_config import install_exception_hooks
 from hermit.utils.validation import normalize_address, validate_host, validate_port
@@ -67,11 +78,28 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="NAME",
         help="use only this network adapter for the local network; can be repeated",
     )
+    parser.add_argument(
+        "--auto-announce",
+        action="store_true",
+        help="switch automatic announcements on for this profile",
+    )
     parser.add_argument("--json", action="store_true", help="print events as JSON lines")
     parser.add_argument("--debug", action="store_true", help="write a detailed log")
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("address", help="print the local LXMF address and exit")
+    for name, option, text in (
+        ("create-network", "--host", "host the network on this address and port"),
+        ("join-network", "--connect", "connect to the host with this address and port"),
+    ):
+        network = commands.add_parser(name, help=f"{name.split('-')[0]} a private network")
+        network.add_argument("network_name", help="name of the network on this computer")
+        network.add_argument("network_id", help="network identifier, the same for all members")
+        network.add_argument(
+            option, dest="endpoint", metavar="HOST:PORT", help=f"{text}; without it: local network"
+        )
+    select = commands.add_parser("select", help="use another network profile from now on")
+    select.add_argument("profile", help="id of the profile, or 'public'")
     prepare = commands.add_parser(
         "prepare", help="create the profile and its one-time proof of work, then exit"
     )
@@ -96,14 +124,19 @@ def parse_arguments(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def split_endpoint(text: str) -> tuple[str, str]:
+    host, separator, port = text.rpartition(":")
+    if not separator:
+        raise ValidationError("Use the form HOST:PORT.")
+    return host, port
+
+
 def network_config(arguments: argparse.Namespace) -> NetworkConfig:
     config = NetworkConfig(
         lan_enabled=not arguments.no_lan, lan_devices=tuple(arguments.lan_device)
     )
     if arguments.tcp:
-        host, separator, port = arguments.tcp.rpartition(":")
-        if not separator:
-            raise ValidationError("Use the form HOST:PORT for --tcp.")
+        host, port = split_endpoint(arguments.tcp)
         config = replace(
             config, tcp_enabled=True, tcp_host=validate_host(host), tcp_port=validate_port(port)
         )
@@ -130,14 +163,47 @@ class Probe:
             self._output("address", f"Local LXMF address: {address}", address=address)
             if arguments.command == "address":
                 return EXIT_OK
+            if arguments.command in ("create-network", "join-network", "select"):
+                return self._change_profile()
+            if arguments.auto_announce:
+                app.update_settings(auto_announce=True)
             app.events.subscribe(self._events.put)
-            app.start(network_config(arguments))
+            is_public = app.network_profile.mode is NetworkMode.PUBLIC
+            app.start(network_config(arguments) if is_public else None)
+            self._report(NetworkStatusChanged(app.network_status))
             return getattr(self, f"_{arguments.command}")()
         finally:
             app.close()
             self._output("closed", "Closed")
 
     # --- Commands -----------------------------------------------------------------------------
+
+    def _change_profile(self) -> int:
+        arguments, profiles = self._arguments, self._app.profiles
+        if arguments.command == "select":
+            profile = profiles.select(arguments.profile)
+        else:
+            is_new = arguments.command == "create-network"
+            host, port = split_endpoint(arguments.endpoint) if arguments.endpoint else ("", 0)
+            tcp = ConnectionType.TCP_HOST if is_new else ConnectionType.TCP_CLIENT
+            values = {
+                "name": arguments.network_name,
+                "network_id": arguments.network_id,
+                "password": os.environ.get("HERMIT_NETWORK_PASSWORD", ""),
+                "connection": tcp if arguments.endpoint else ConnectionType.LAN,
+                "user_name": arguments.name,
+                "host": host,
+                "port": port,
+            }
+            if is_new:  # The option --host is the explicit decision to start a listener.
+                profile = profiles.create_private(**values, hosting_enabled=bool(host))
+            else:
+                profile = profiles.join_private(**values)
+            profiles.select(profile.id)
+        self._output(
+            "profile", f"Selected profile: {profile.display_name} ({profile.id})", id=profile.id
+        )
+        return EXIT_OK
 
     def _prepare(self) -> int:
         deadline = time.monotonic() + self._arguments.timeout
@@ -153,16 +219,16 @@ class Probe:
         deadline = time.monotonic() + self._arguments.wait
         while True:
             status = self._app.network_status
-            if status.has_interface and status.address_ready:
+            if status.has_evidence_of_peers and status.address_ready:
                 break
             if time.monotonic() > deadline:
-                reason = "address not ready" if status.has_interface else "no network"
+                reason = "address not ready" if status.has_neighbours else "nobody connected"
                 self._output("error", f"Not announced: {reason}", message=reason)
                 return EXIT_ERROR
             self._next_event(0.5)
         self._app.announce()
+        self._next_event(1.0)
         time.sleep(1.0)  # Let the packet leave before the interfaces are closed.
-        self._output("announced", "Local address announced")
         return EXIT_OK
 
     def _listen(self) -> int:
@@ -264,7 +330,16 @@ class Probe:
                     tcp_error=status.tcp.last_error,
                     error=status.error,
                     address_ready=status.address_ready,
+                    mode=status.mode,
+                    membership=status.membership,
+                    listening=status.host.listening,
+                    clients=status.host.clients,
+                    members=status.host.members,
+                    rejected=status.host.rejected,
+                    host_problem=status.host.problem,
                 )
+            case AddressAnnounced():
+                self._output("announced", "Local address announced")
             case QuarantineChanged(count):
                 self._output("quarantine", f"Unverified messages held back: {count}", count=count)
             case InvalidMessageRejected():
@@ -284,6 +359,15 @@ def describe(status: NetworkStatus) -> str:
         parts.append(f"TCP {status.tcp.endpoint} {status.tcp.state}")
         if status.tcp.last_error:
             parts.append(status.tcp.last_error)
+    if status.host.enabled:
+        parts.append(
+            f"hosting on {status.host.endpoint}, {status.host.clients} connections, "
+            f"{status.host.members} members"
+            if status.host.listening
+            else f"not hosting: {status.host.problem}"
+        )
+    if status.membership is not Membership.NOT_USED:
+        parts.append(f"membership {status.membership}")
     if not status.address_ready:
         parts.append("preparing the local address (once)")
     return "; ".join(parts) or "no interface enabled"

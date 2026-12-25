@@ -4,6 +4,7 @@ import ipaddress
 import math
 import re
 import unicodedata
+from collections.abc import Sequence
 
 import RNS
 
@@ -18,6 +19,12 @@ MAX_OUTGOING_BYTES = 32 * 1024
 #: Longer incoming texts are cut off before they are stored.
 MAX_INCOMING_CHARS = 64 * 1024
 
+MIN_NETWORK_ID_LENGTH, MAX_NETWORK_ID_LENGTH = 4, 64
+#: Whoever records protected traffic can test guesses without asking anybody, so the password of
+#: a new network must not be short.
+MIN_NEW_PASSWORD_LENGTH, MAX_PASSWORD_LENGTH = 12, 128
+
+_NETWORK_ID = re.compile(r"[A-Za-z0-9._-]+")
 _HOSTNAME_LABEL = re.compile(r"(?!-)[A-Za-z0-9_-]{1,63}(?<!-)")
 
 
@@ -119,6 +126,17 @@ def validate_host(text: str) -> str:
     return ascii_host
 
 
+def validate_listen_address(text: str) -> str:
+    """Accept the address of a network adapter of this computer."""
+    try:
+        address = ipaddress.ip_address(text.strip())
+    except ValueError as exc:
+        raise ValidationError("Choose the address on which this computer should listen.") from exc
+    if address.is_multicast:
+        raise ValidationError("This address cannot be used for listening.")
+    return str(address)
+
+
 def validate_port(value: str | int) -> int:
     try:
         port = int(str(value).strip())
@@ -127,6 +145,54 @@ def validate_port(value: str | int) -> int:
     if not 1 <= port <= 65535:
         raise ValidationError("The TCP port must be between 1 and 65535.")
     return port
+
+
+def validate_network_id(text: str) -> str:
+    """Accept the identifier of a private network. All members must use exactly the same one."""
+    value = text.strip()
+    if not value:
+        raise ValidationError("Enter the network identifier.")
+    if not _NETWORK_ID.fullmatch(value):
+        raise ValidationError(
+            "A network identifier may only contain the letters A–Z, digits and the characters "
+            "“.”, “_” and “-”."
+        )
+    if not MIN_NETWORK_ID_LENGTH <= len(value) <= MAX_NETWORK_ID_LENGTH:
+        raise ValidationError(
+            f"A network identifier has {MIN_NETWORK_ID_LENGTH} to {MAX_NETWORK_ID_LENGTH} "
+            "characters."
+        )
+    # Reticulum treats this word in a configuration file as "no name".
+    if value.lower() == "none":
+        raise ValidationError("This network identifier is reserved. Choose another one.")
+    return value
+
+
+def validate_network_password(text: str, *, is_new: bool, known_words: Sequence[str] = ()) -> str:
+    """Check a network password. It is never changed, because all members must use the same one.
+
+    The rules for the length only apply to new networks. An existing one may have another password.
+    """
+    if not text:
+        raise ValidationError("Enter the network password.")
+    if text != text.strip():
+        raise ValidationError("The network password must not begin or end with a space.")
+    if any(unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp") for ch in text):
+        raise ValidationError("The network password contains characters that cannot be used.")
+    if len(text) > MAX_PASSWORD_LENGTH:
+        raise ValidationError(
+            f"A network password can have at most {MAX_PASSWORD_LENGTH} characters."
+        )
+    if text.lower() == "none":
+        raise ValidationError("This network password is reserved. Choose another one.")
+    if is_new:
+        if len(text) < MIN_NEW_PASSWORD_LENGTH:
+            raise ValidationError(
+                f"Use at least {MIN_NEW_PASSWORD_LENGTH} characters, or generate a password."
+            )
+        if len(set(text)) < 5 or text.lower() in {word.lower() for word in known_words}:
+            raise ValidationError("This password is too easy to guess. Generate one instead.")
+    return text
 
 
 def plausible_timestamp(value: object) -> float | None:

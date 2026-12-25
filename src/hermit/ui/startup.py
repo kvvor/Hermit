@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from hermit.config.paths import AppPaths
-from hermit.config.start_preferences import StartPreferences
+from hermit.config.settings import Preferences
 from hermit.core.errors import HermitError
 from hermit.ui import strings
 from hermit.ui.appearance import Appearance
@@ -38,9 +38,7 @@ class Startup(QObject):
     _opened = Signal()
     _open_failed = Signal(str)
 
-    def __init__(
-        self, paths: AppPaths, preferences: StartPreferences, *, debug: bool = False
-    ) -> None:
+    def __init__(self, paths: AppPaths, preferences: Preferences, *, debug: bool = False) -> None:
         super().__init__()
         self._paths, self._preferences, self._debug = paths, preferences, debug
         self._app: HermitApplication | None = None
@@ -133,7 +131,7 @@ class Startup(QObject):
         from hermit.ui.main_window import MainWindow
 
         assert self._app is not None
-        grain = self._app.settings.current.grain_enabled
+        grain = self._app.preferences.grain_enabled
         self.window = MainWindow(self._app, Appearance(grain=grain))
         self.window_created.emit(self.window)
 
