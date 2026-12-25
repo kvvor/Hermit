@@ -35,7 +35,7 @@ for distribution in (
 ):  # fmt: skip
     datas += copy_metadata(distribution)
 
-numbers = (0, 1, 0, 1)
+numbers = (0, 2, 0, 1)
 version_info = VSVersionInfo(
     ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
     kids=[
