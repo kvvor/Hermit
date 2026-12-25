@@ -3,8 +3,8 @@
 import math
 from collections.abc import Sequence
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QFocusEvent, QResizeEvent, QTextOption, QWheelEvent
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QFocusEvent, QResizeEvent, QShowEvent, QTextOption, QWheelEvent
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -19,14 +19,18 @@ from PySide6.QtWidgets import (
 
 from hermit.models.message import Message
 from hermit.ui import icons, strings
-from hermit.ui.components.widgets import label, push_button
+from hermit.ui.components.widgets import label, push_button, set_tooltip
 from hermit.ui.formatting import clock, day, same_day
+from hermit.ui.message_status import status_of
 from hermit.ui.theme import MESSAGE_FONT_PX, sans
 
 _MAX_TEXT_WIDTH = 560
 _BUBBLE_PADDING = 12
 #: Distance from the end that still counts as "at the end".
 _END_TOLERANCE = 24
+#: How long a message must stay where it is before it counts as seen.
+_SETTLE_MS = 400
+_STATUS_ICON_PX = 14
 
 
 class MessageText(QTextEdit):
@@ -81,6 +85,9 @@ class MessageBubble(QFrame):
         self.setProperty("direction", message.direction.value)
         self.message = message
         self.text = MessageText(message.content)
+        self.receipts_unavailable = False
+        self.status_icon = QLabel()
+        self.status_icon.setFixedSize(_STATUS_ICON_PX, _STATUS_ICON_PX)
         self.meta = QLabel(objectName="meta", textFormat=Qt.TextFormat.PlainText)
         self.problem = QLabel(
             objectName="problem", textFormat=Qt.TextFormat.PlainText, wordWrap=True
@@ -94,7 +101,11 @@ class MessageBubble(QFrame):
         footer.setSpacing(8)
         if message.is_outgoing:
             footer.addStretch()
-        footer.addWidget(self.meta)
+        details = QHBoxLayout()
+        details.setSpacing(4)
+        details.addWidget(self.status_icon)
+        details.addWidget(self.meta)
+        footer.addLayout(details)
         footer.addWidget(self.retry)
         if not message.is_outgoing:
             footer.addStretch()
@@ -112,14 +123,22 @@ class MessageBubble(QFrame):
 
     def update_message(self, message: Message) -> None:
         self.message = message
-        status = message.delivery_status
+        status = status_of(message, receipts_unavailable=self.receipts_unavailable)
         parts = [clock(message.local_time)]
+        self.status_icon.setVisible(status is not None)
         if status is not None:
-            parts.append(strings.DELIVERY[status])
+            parts.append(status.text)
+            size = _STATUS_ICON_PX
+            self.status_icon.setPixmap(
+                icons.icon(status.icon, size, status.tint).pixmap(size, size)
+            )
+            for widget in (self.status_icon, self.meta):
+                set_tooltip(widget, status.tooltip)
         self.meta.setText(" · ".join(parts))
         self.problem.setText(message.error_message or "")
         self.problem.setVisible(bool(message.error_message))
-        self.retry.setVisible(status is not None and status.can_retry)
+        delivery = message.delivery_status
+        self.retry.setVisible(delivery is not None and delivery.can_retry)
         author = "You" if message.is_outgoing else "Received"
         self.setAccessibleName(f"{author}, {self.meta.text()}: {message.content}")
         self.fit(self._maximum)
@@ -144,6 +163,8 @@ class MessageHistory(QScrollArea):
     retry_requested = Signal(object)
     earlier_requested = Signal()
     reached_end = Signal()
+    #: The content has stopped moving. Now :meth:`visible_messages` can be used.
+    settled = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -158,6 +179,9 @@ class MessageHistory(QScrollArea):
         self._bubbles: dict[int, MessageBubble] = {}
         self._follow = True
         self._distance_from_end: int | None = None
+        self._receipts_unavailable = False
+        self._settle = QTimer(self, singleShot=True, interval=_SETTLE_MS)
+        self._settle.timeout.connect(self.settled)
 
         content = QWidget(objectName="transparent")
         self._layout = QVBoxLayout(content)
@@ -181,6 +205,8 @@ class MessageHistory(QScrollArea):
         bar = self.verticalScrollBar()
         bar.valueChanged.connect(self._on_scrolled)
         bar.rangeChanged.connect(self._on_range_changed)
+        bar.valueChanged.connect(self.settle)
+        bar.rangeChanged.connect(self.settle)
 
     @property
     def at_end(self) -> bool:
@@ -192,6 +218,35 @@ class MessageHistory(QScrollArea):
 
     def bubble(self, message_id: int) -> MessageBubble | None:
         return self._bubbles.get(message_id)
+
+    def settle(self) -> None:
+        """Emit ``settled`` as soon as nothing has moved for a moment."""
+        self._settle.start()
+
+    def visible_messages(self) -> list[Message]:
+        """Incoming messages of which at least half is inside the visible area.
+
+        A message that is larger than the area counts if it fills at least half of the area.
+        """
+        area = self.viewport().rect()
+        result = []
+        for message in self._messages:
+            if message.is_outgoing:
+                continue
+            bubble = self._bubbles[message.id]
+            top = bubble.mapTo(self.viewport(), QPoint(0, 0)).y()
+            visible = min(top + bubble.height(), area.height()) - max(top, 0)
+            if visible >= min(bubble.height(), area.height()) / 2:
+                result.append(message)
+        return result
+
+    def set_receipts_unavailable(self, unavailable: bool) -> None:
+        """The other program is known not to send read receipts. Explained in the tooltips."""
+        if unavailable != self._receipts_unavailable:
+            self._receipts_unavailable = unavailable
+            for bubble in self._bubbles.values():
+                bubble.receipts_unavailable = unavailable
+                bubble.update_message(bubble.message)
 
     def show_messages(self, messages: Sequence[Message], *, has_earlier: bool) -> None:
         """Replace everything and go to the end."""
@@ -225,8 +280,13 @@ class MessageHistory(QScrollArea):
         self.verticalScrollBar().setValue(self.verticalScrollBar().maximum())
         self.reached_end.emit()
 
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.settle()
+
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
+        self.settle()
         maximum = self._maximum_text_width()
         for bubble in self._bubbles.values():
             bubble.fit(maximum)
@@ -251,12 +311,16 @@ class MessageHistory(QScrollArea):
             separator.setContentsMargins(0, 8, 0, 4)
             self._layout.addWidget(separator, 0, Qt.AlignmentFlag.AlignHCenter)
         bubble = MessageBubble(message)
+        if self._receipts_unavailable:
+            bubble.receipts_unavailable = True
+            bubble.update_message(message)
         bubble.fit(self._maximum_text_width())
         bubble.retry_requested.connect(self.retry_requested)
         side = Qt.AlignmentFlag.AlignRight if message.is_outgoing else Qt.AlignmentFlag.AlignLeft
         self._layout.addWidget(bubble, 0, side)
         self._messages.append(message)
         self._bubbles[message.id] = bubble
+        self.settle()
 
     def _maximum_text_width(self) -> int:
         available = self.viewport().width() - 40  # Margins of the content

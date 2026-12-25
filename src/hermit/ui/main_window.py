@@ -164,10 +164,14 @@ class Sidebar(GrainSurface):
 
 
 class AnnounceHint(Notice):
-    """Explains why nobody writes: an unknown address cannot be found on the public network."""
+    """Explains why nobody writes.
+
+    Nodes of the public network do not search for an address that they do not know, and they
+    forget it when the connection of this computer ends.
+    """
 
     def __init__(self) -> None:
-        self.dismiss_button = push_button(strings.DISMISS, "link")
+        self.dismiss_button = push_button(strings.DO_NOT_SHOW_AGAIN, "link")
         self.announce_button = push_button(strings.ANNOUNCE_NOW, "link")
         super().__init__(self.dismiss_button, self.announce_button)
         self.text.setText(strings.NOT_ANNOUNCED_TEXT)
@@ -180,7 +184,7 @@ class Workspace(QSplitter):
         super().__init__(Qt.Orientation.Horizontal)
         self._app = app
         self.sidebar = Sidebar(appearance, app.network_profile)
-        self.chat = ChatView(app.contacts, app.messaging)
+        self.chat = ChatView(app.contacts, app.messaging, app.receipts)
         self.empty_state = AtmosphereSurface(appearance, COLORS.chat)
         empty = QVBoxLayout(self.empty_state)
         empty.addStretch(1)
@@ -231,7 +235,7 @@ class Workspace(QSplitter):
             and status.tcp.state is TcpState.CONNECTED
             and status.address_ready
             and not settings.auto_announce
-            and not settings.last_announced_at
+            and not self._app.has_announced
             and not settings.announce_hint_hidden
         )
 
@@ -368,9 +372,8 @@ class MainWindow(QMainWindow):
             event.type() == QEvent.Type.ActivationChange
             and self.isActiveWindow()
             and self.workspace is not None
-            and self.workspace.chat.history.at_end
         ):
-            self.workspace.chat.mark_read()
+            self.workspace.chat.window_activated()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         # The application stops the services after the event loop has ended.

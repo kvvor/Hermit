@@ -26,6 +26,13 @@ class DeliveryStatus(StrEnum):
         return self in (DeliveryStatus.FAILED, DeliveryStatus.UNKNOWN)
 
 
+class ReceiptState(StrEnum):
+    """What was decided about the read receipt when an incoming message was seen."""
+
+    WITHHELD = "withheld"
+    QUEUED = "queued"
+
+
 @dataclass(frozen=True, slots=True)
 class Message:
     """A stored message. All timestamps are UTC epoch seconds."""
@@ -40,6 +47,10 @@ class Message:
     delivery_status: DeliveryStatus | None
     error_message: str | None
     is_read: bool
+    #: Local time at which the delivery of an outgoing message was confirmed.
+    delivered_at: float | None = None
+    #: Local time at which the read receipt arrived. It is not the time of reading.
+    read_at: float | None = None
 
     @property
     def is_outgoing(self) -> bool:
@@ -84,6 +95,8 @@ class IncomingMessage:
     signature: SignatureState
     #: Original LXMF bytes. Needed to verify the signature again later.
     raw: bytes
+    #: Data of the Hermit extension, not checked. ``None`` for an ordinary message.
+    extension: object | None = None
 
 
 class DeliveryOutcome(StrEnum):

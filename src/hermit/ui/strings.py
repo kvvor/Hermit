@@ -67,6 +67,19 @@ DELIVERY = {
     DeliveryStatus.FAILED: "Delivery failed",
     DeliveryStatus.UNKNOWN: "Delivery status unknown",
 }
+READ = "Read"
+DELIVERY_TOOLTIPS = {
+    DeliveryStatus.PENDING: "Waiting to send.",
+    DeliveryStatus.DISCOVERING: "Searching for recipient.",
+    DeliveryStatus.SENDING: "Sending.",
+    DeliveryStatus.DELIVERED: "Delivered.",
+    DeliveryStatus.FAILED: "Delivery failed.",
+    DeliveryStatus.UNKNOWN: "It is not known whether the message has arrived.",
+}
+DELIVERY_CONFIRMED = "Delivered. Confirmed: {time}."
+#: Deliberately not "read at": the other side does not tell when that was.
+RECEIPT_RECEIVED = "Read. Receipt received: {time}."
+RECEIPTS_UNAVAILABLE = "Read receipts unavailable: the other program does not support them."
 RETRY_UNKNOWN_TITLE = "Send this message again?"
 RETRY_UNKNOWN_TEXT = (
     "The recipient may already have received this message. Hermit repeats it with the same "
@@ -324,15 +337,19 @@ AUTO_ANNOUNCE_HINT = (
     "other users."
 )
 ANNOUNCE_ONCE_HINT = (
-    "Others may not be able to find you on the public network until your address has been "
-    "announced there. An announcement also contains your display name."
+    "The public network forgets the way to you when Hermit is closed. Without automatic "
+    "announcements, announce your address after every start if others should be able to write "
+    "first. An announcement also contains your display name."
 )
 ANNOUNCE_NOW = "Announce now"
 ANNOUNCEMENT_SENT = "Announcement sent"
 LAST_ANNOUNCEMENT = "Last announcement: {time}"
 NEVER = "Never"
-NOT_ANNOUNCED_TEXT = "Others may not find you yet, because your address was never announced."
-DISMISS = "Dismiss"
+NOT_ANNOUNCED_TEXT = (
+    "Others may not be able to write to you, because your address was not announced since the "
+    "start."
+)
+DO_NOT_SHOW_AGAIN = "Don't show again"
 ANNOUNCE_NOTICE_TITLE = "Automatic announcements"
 ANNOUNCE_NOTICE_TEXT = (
     "You can now decide whether Hermit announces your address by itself. For this existing "

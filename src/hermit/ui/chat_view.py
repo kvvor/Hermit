@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 from hermit.core.contact_service import ContactService
 from hermit.core.errors import HermitError
 from hermit.core.messaging_service import MessagingService
+from hermit.core.receipts import ReceiptService
 from hermit.models.contact import Contact, ContactState
 from hermit.models.message import DeliveryStatus, Message
 from hermit.ui import strings
@@ -41,10 +42,15 @@ class ChatView(QWidget):
     #: The conversation no longer exists for the user (deleted or ignored).
     closed = Signal()
 
-    def __init__(self, contacts: ContactService, messaging: MessagingService) -> None:
+    def __init__(
+        self, contacts: ContactService, messaging: MessagingService, receipts: ReceiptService
+    ) -> None:
         super().__init__()
         self._contacts = contacts
         self._messaging = messaging
+        self._receipts = receipts
+        #: Messages of this conversation that were already reported as seen.
+        self._seen: set[int] = set()
         self._address: str | None = None
         self._contact: Contact | None = None
         self._drafts: dict[str, str] = {}
@@ -54,6 +60,7 @@ class ChatView(QWidget):
         self.history.retry_requested.connect(self._retry)
         self.history.earlier_requested.connect(self._load_earlier)
         self.history.reached_end.connect(self.mark_read)
+        self.history.settled.connect(self._report_seen)
         self.composer = Composer()
         self.composer.submitted.connect(self._send)
 
@@ -141,6 +148,7 @@ class ChatView(QWidget):
     def open(self, address: str) -> None:
         self._store_draft()
         self._address = address
+        self._seen.clear()
         self.composer.set_text(self._drafts.pop(address, ""))
         self.refresh_contact()
         self._reload()
@@ -150,6 +158,7 @@ class ChatView(QWidget):
         address = self._address
         if address is None:
             return
+        previous = self._contact
         self._contact = self._contacts.get(address)
         state = self._contact.state if self._contact else None
         if self._contacts.is_blocked(address) or (
@@ -176,10 +185,13 @@ class ChatView(QWidget):
         self.accept_button.setText(strings.ACCEPT if is_request else strings.ADD_TO_CONTACTS)
         self.ignore_button.setVisible(is_request)
         self.refresh_route()
+        if previous is None or previous.state is not state:
+            self.history.settle()  # The messages of an accepted request can now count as seen.
 
     def refresh_route(self) -> None:
         if self._address is None:
             return
+        self.history.set_receipts_unavailable(self._receipts.are_unavailable(self._address))
         route = self._messaging.route_info(self._address)
         self.route_label.setText(strings.route_text(route.identity_known, route.hops))
         claim = route.claimed_name if not self.composer.isVisibleTo(self) else None
@@ -205,8 +217,34 @@ class ChatView(QWidget):
 
     def mark_read(self) -> None:
         """Mark as read only what the user can actually see."""
-        if self._address is not None and self.isVisible() and self.window().isActiveWindow():
+        if self._address is not None and self._user_is_looking():
             self._messaging.mark_read(self._address)
+
+    def window_activated(self) -> None:
+        if self.history.at_end:
+            self.mark_read()
+        self.history.settle()
+
+    def _user_is_looking(self) -> bool:
+        """The conversation is on the screen, and the user works with this window.
+
+        While a dialog is open, the dialog is the active window.
+        """
+        window = self.window()
+        return self.isVisible() and window.isActiveWindow() and not window.isMinimized()
+
+    def _report_seen(self) -> None:
+        """Allow read receipts for the messages that are visible now.
+
+        The service decides whether a receipt is sent. It never is for a message request.
+        """
+        accepted = self._contact is not None and self._contact.state is ContactState.ACCEPTED
+        if not accepted or not self._user_is_looking():
+            return
+        visible = {message.id for message in self.history.visible_messages()} - self._seen
+        if visible:
+            self._seen |= visible
+            self._receipts.messages_seen(sorted(visible))
 
     def focus_input(self) -> None:
         if self.composer.isVisible():

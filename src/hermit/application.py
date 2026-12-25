@@ -22,6 +22,8 @@ from hermit.core.identity_service import IdentityStore, delivery_address
 from hermit.core.messaging_service import MessagingService
 from hermit.core.outbound_worker import OutboundTimings
 from hermit.core.profile_service import ProfileService
+from hermit.core.receipts import ReceiptService
+from hermit.core.services import Services
 from hermit.models.network import ListenAddress, NetworkPhase, NetworkStatus
 from hermit.models.network_profile import NetworkMode, NetworkProfile, ProfileState
 from hermit.models.profile import Profile
@@ -31,13 +33,7 @@ from hermit.network.lxmf_service import LxmfService
 from hermit.network.network_config import NetworkConfig
 from hermit.network.reticulum_manager import ReticulumManager
 from hermit.storage.database import Database
-from hermit.storage.repositories import (
-    BlockedUserRepository,
-    ContactRepository,
-    MessageRepository,
-    QuarantineRepository,
-    SettingsRepository,
-)
+from hermit.storage.repositories import SettingsRepository
 from hermit.utils.logging_config import configure_logging
 from hermit.utils.validation import validate_name
 
@@ -70,6 +66,7 @@ class HermitApplication:
     settings: SettingsService
     contacts: ContactService
     messaging: MessagingService
+    receipts: ReceiptService
 
     def __init__(
         self,
@@ -93,7 +90,9 @@ class HermitApplication:
         self._active_network_config: NetworkConfig | None = None
         #: Shown instead of the state of the network if the network is not started at all.
         self._offline_status: NetworkStatus | None = None
-        self._services_running = False
+        self._services: Services | None = None
+        #: The address was announced since the start of the program.
+        self.has_announced = False
 
     # --- Startup ----------------------------------------------------------------------------------
 
@@ -151,7 +150,7 @@ class HermitApplication:
 
     @property
     def is_started(self) -> bool:
-        return self._services_running
+        return self._services is not None
 
     def start(self, network: NetworkConfig | None = None) -> None:
         """Start all services. The network comes up in the background.
@@ -192,36 +191,30 @@ class HermitApplication:
 
     def _start_services(self) -> None:
         assert self._database is not None
-        database, publish = self._database, self.events.publish
-        contacts = ContactRepository(database)
-        messages = MessageRepository(database)
-        blocked = BlockedUserRepository(database)
-        self.contacts = ContactService(
-            database, contacts, messages, blocked, self.profile.lxmf_address, publish
-        )
-        self.messaging = MessagingService(
-            database,
-            contacts,
-            messages,
-            QuarantineRepository(database),
-            blocked,
-            lambda: self.settings.current.message_policy,
-            publish,
+        services = Services(
+            self._database,
+            self.profile.lxmf_address,
+            lambda: self.settings.current,
+            self.events.publish,
             self._timings,
         )
-        self.messaging.start()
-        self._services_running = True
+        self.contacts = services.contacts
+        self.messaging = services.messaging
+        self.receipts = services.receipts
+        services.start()
+        self._services = services
 
     def _start_network(self, config: NetworkConfig) -> None:
-        assert self._identity is not None
+        assert self._identity is not None and self._services is not None
         publish = self.events.publish
         self._lxmf = LxmfService(
             storage_parent=self.paths.lxmf_parent_dir,
             identity=self._identity,
             display_name=self.settings.current.display_name,
             on_message=self.messaging.handle_incoming,
-            on_announce=self.messaging.handle_announce,
+            on_announce=self._services.handle_announce,
             network_available=lambda: self.network_status.has_interface,
+            capabilities_for=self._services.capabilities_for,
         )
         self._network = NetworkController(
             manager=ReticulumManager(self.paths.reticulum_dir, config, debug=self._debug),
@@ -256,6 +249,8 @@ class HermitApplication:
         settings = self.settings.update(**changes)
         if "display_name" in changes and self._lxmf is not None:
             self._lxmf.set_display_name(settings.display_name)
+        if changes.get("send_read_receipts") is False and self._services is not None:
+            self.receipts.disabled()
         return settings
 
     @property
@@ -283,6 +278,7 @@ class HermitApplication:
 
     def _on_announced(self) -> None:
         now = time.time()
+        self.has_announced = True
         self.settings.update(last_announced_at=now)
         self.events.publish(AddressAnnounced(now))
 
@@ -291,13 +287,14 @@ class HermitApplication:
     def close(self) -> None:
         """Stop everything in reverse order. Safe to call more than once."""
         if self._network is not None:
-            self.messaging.detach()
+            assert self._services is not None
+            self._services.detach()
             self._network.stop()
             self._network = None
         # After the network: its last delivery results are still stored.
-        if self._services_running:
-            self.messaging.stop()
-            self._services_running = False
+        if self._services is not None:
+            self._services.stop()
+            self._services = None
         self._lxmf = None
         if self._database is not None:
             self._database.close()
@@ -330,6 +327,5 @@ class HermitApplication:
             )
 
     def _connect_services(self) -> None:
-        assert self._lxmf is not None
-        self.contacts.attach(self._lxmf)
-        self.messaging.attach(self._lxmf)
+        assert self._lxmf is not None and self._services is not None
+        self._services.attach(self._lxmf)

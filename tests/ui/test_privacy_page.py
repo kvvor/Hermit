@@ -29,6 +29,7 @@ def announcing(app, monkeypatch):
             if self.error:
                 raise self.error
             self.count += 1
+            app.has_announced = True
             app.settings.update(last_announced_at=1_800_000_000.0)
             app.events.publish(AddressAnnounced(1_800_000_000.0))
 

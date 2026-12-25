@@ -1,9 +1,19 @@
 """Typed access to the database tables."""
 
+import json
 import sqlite3
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
+from hermit.core.protocol import Support
 from hermit.models.contact import BlockedUser, Contact, ContactState
-from hermit.models.message import Conversation, DeliveryStatus, Direction, Message
+from hermit.models.message import (
+    Conversation,
+    DeliveryStatus,
+    Direction,
+    Message,
+    ReceiptState,
+)
 from hermit.storage.database import Database
 
 _LOCAL_TIME = "COALESCE(received_at, created_at)"
@@ -157,16 +167,24 @@ class MessageRepository:
         status: DeliveryStatus,
         error: str | None = None,
         protocol_id: str | None = None,
+        now: float | None = None,
     ) -> Message | None:
         """Update an outgoing message. A confirmed delivery is final and never replaced.
 
-        Returns the updated message, or ``None`` if nothing was changed.
+        ``now`` is stored as the time of the confirmation. Returns the updated message, or
+        ``None`` if nothing was changed.
         """
         changed = self._db.execute(
-            "UPDATE messages SET delivery_status = ?, error_message = ?, "
+            "UPDATE messages SET delivery_status = ?, error_message = ?, delivered_at = ?, "
             "protocol_message_id = COALESCE(?, protocol_message_id) "
             "WHERE id = ? AND direction = 'out' AND delivery_status <> 'DELIVERED'",
-            (status, error, protocol_id, message_id),
+            (
+                status,
+                error,
+                now if status is DeliveryStatus.DELIVERED else None,
+                protocol_id,
+                message_id,
+            ),
         )
         return self.get(message_id) if changed else None
 
@@ -215,6 +233,47 @@ class MessageRepository:
         return self._db.execute(
             "UPDATE messages SET is_read = 1 WHERE peer_address = ? AND is_read = 0", (peer,)
         )
+
+    # --- Read receipts ----------------------------------------------------------------------------
+
+    def without_receipt(self, message_ids: Iterable[int]) -> list[Message]:
+        """Those of the incoming messages about whose receipt nothing was decided yet."""
+        rows = self._db.query(
+            "SELECT * FROM messages WHERE id IN (SELECT value FROM json_each(?)) "
+            "AND direction = 'in' AND receipt_state IS NULL ORDER BY id",
+            (json.dumps(list(message_ids)),),
+        )
+        return [_message(row) for row in rows]
+
+    def set_receipt_state(self, message_ids: Sequence[int], state: ReceiptState) -> None:
+        self._db.execute(
+            "UPDATE messages SET receipt_state = ? "
+            "WHERE id IN (SELECT value FROM json_each(?)) AND receipt_state IS NULL",
+            (state, json.dumps(list(message_ids))),
+        )
+
+    def mark_read_by_peer(
+        self, peer: str, protocol_ids: Sequence[str], now: float
+    ) -> list[Message]:
+        """Store a read receipt of ``peer``. Return the messages that were changed.
+
+        Whoever has read a message has also received it, even if the confirmation was lost.
+        """
+        with self._db.transaction():
+            rows = self._db.query(
+                "SELECT id FROM messages WHERE direction = 'out' AND read_at IS NULL "
+                "AND peer_address = ? AND protocol_message_id IN (SELECT value FROM json_each(?))",
+                (peer, json.dumps(list(protocol_ids))),
+            )
+            ids = [row["id"] for row in rows]
+            self._db.execute(
+                "UPDATE messages SET read_at = ?, delivered_at = COALESCE(delivered_at, ?), "
+                "delivery_status = 'DELIVERED', error_message = NULL "
+                "WHERE id IN (SELECT value FROM json_each(?))",
+                (now, now, json.dumps(ids)),
+            )
+            messages = [self.get(message_id) for message_id in ids]
+        return [message for message in messages if message is not None]
 
     def unread_count(self, peer: str) -> int:
         row = self._db.query_one(
@@ -309,6 +368,145 @@ class QuarantineRepository:
         return self._db.execute("DELETE FROM quarantine WHERE received_at < ?", (cutoff,))
 
 
+class PeerCapabilityRepository:
+    """What the programs of other users understand."""
+
+    def __init__(self, database: Database) -> None:
+        self._db = database
+
+    def get(self, address: str) -> tuple[Support, float] | None:
+        """Return the capabilities, and when they were learned."""
+        row = self._db.query_one("SELECT * FROM peer_capabilities WHERE address = ?", (address,))
+        if row is None:
+            return None
+        features = frozenset(row["features"].split())
+        return Support(row["protocol_version"], features), row["updated_at"]
+
+    def save(self, address: str, support: Support, now: float) -> None:
+        self._db.execute(
+            "INSERT INTO peer_capabilities (address, protocol_version, features, updated_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT (address) DO UPDATE SET "
+            "protocol_version = excluded.protocol_version, features = excluded.features, "
+            "updated_at = excluded.updated_at",
+            (address, support.version, " ".join(sorted(support.features)), now),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class OutboxEntry:
+    """An event that has to be delivered to one recipient."""
+
+    id: int
+    recipient: str
+    feature: str
+    payload: bytes
+    created_at: float
+    #: Number of attempts, including one that is under way.
+    attempts: int
+
+
+class OutboxRepository:
+    """Events that still have to be delivered."""
+
+    def __init__(self, database: Database) -> None:
+        self._db = database
+
+    def add(
+        self,
+        recipient: str,
+        feature: str,
+        topic: str | None,
+        payload: bytes,
+        created_at: float,
+        expires_at: float,
+        next_attempt_at: float,
+    ) -> int:
+        return self._db.insert(
+            "INSERT INTO outbox (recipient, feature, topic, payload, created_at, expires_at, "
+            "next_attempt_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (recipient, feature, topic, payload, created_at, expires_at, next_attempt_at),
+        )
+
+    def unsent(self, recipient: str, topic: str) -> OutboxEntry | None:
+        return self._one(
+            "recipient = ? AND topic = ? AND attempts = 0 ORDER BY id DESC LIMIT 1",
+            (recipient, topic),
+        )
+
+    def change(self, entry_id: int, payload: bytes) -> None:
+        self._db.execute(
+            "UPDATE outbox SET payload = ? WHERE id = ? AND attempts = 0", (payload, entry_id)
+        )
+
+    def begin_attempt(self, entry_id: int, next_attempt_at: float) -> OutboxEntry | None:
+        with self._db.transaction():
+            self._db.execute(
+                "UPDATE outbox SET attempts = attempts + 1, next_attempt_at = ? WHERE id = ?",
+                (next_attempt_at, entry_id),
+            )
+            return self._one("id = ?", (entry_id,))
+
+    def postpone(self, entry_id: int, next_attempt_at: float) -> None:
+        self._db.execute(
+            "UPDATE outbox SET next_attempt_at = ? WHERE id = ?", (next_attempt_at, entry_id)
+        )
+
+    def hasten(self, recipient: str, next_attempt_at: float) -> None:
+        self._db.execute(
+            "UPDATE outbox SET next_attempt_at = ? "
+            "WHERE recipient = ? AND attempts > 0 AND next_attempt_at > ?",
+            (next_attempt_at, recipient, next_attempt_at),
+        )
+
+    def due(self, now: float) -> list[OutboxEntry]:
+        return self._all("next_attempt_at <= ? AND expires_at > ? ORDER BY id", (now, now))
+
+    def expired(self, now: float) -> list[OutboxEntry]:
+        return self._all("expires_at <= ?", (now,))
+
+    def next_attempt_after(self, now: float) -> float | None:
+        row = self._db.query_one(
+            "SELECT MIN(next_attempt_at) AS at FROM outbox WHERE next_attempt_at > ?", (now,)
+        )
+        return row["at"] if row else None
+
+    def waiting_recipients(self) -> list[str]:
+        """Recipients of events that were already tried without success."""
+        rows = self._db.query("SELECT DISTINCT recipient FROM outbox WHERE attempts > 0")
+        return [row["recipient"] for row in rows]
+
+    def remove(self, entry_id: int) -> None:
+        self._db.execute("DELETE FROM outbox WHERE id = ?", (entry_id,))
+
+    def remove_topic(self, recipient: str, topic: str) -> None:
+        self._db.execute("DELETE FROM outbox WHERE recipient = ? AND topic = ?", (recipient, topic))
+
+    def discard(self, recipient: str | None, feature: str | None) -> None:
+        self._db.execute(
+            "DELETE FROM outbox WHERE (? IS NULL OR recipient = ?) AND (? IS NULL OR feature = ?)",
+            (recipient, recipient, feature, feature),
+        )
+
+    def _one(self, condition: str, parameters: Sequence[object]) -> OutboxEntry | None:
+        entries = self._all(condition, parameters)
+        return entries[0] if entries else None
+
+    def _all(self, condition: str, parameters: Sequence[object]) -> list[OutboxEntry]:
+        """``condition`` is always a constant of this class."""
+        rows = self._db.query(f"SELECT * FROM outbox WHERE {condition}", parameters)  # noqa: S608
+        return [
+            OutboxEntry(
+                id=row["id"],
+                recipient=row["recipient"],
+                feature=row["feature"],
+                payload=row["payload"],
+                created_at=row["created_at"],
+                attempts=row["attempts"],
+            )
+            for row in rows
+        ]
+
+
 def _contact(row: sqlite3.Row) -> Contact:
     return Contact(
         id=row["id"],
@@ -333,4 +531,6 @@ def _message(row: sqlite3.Row) -> Message:
         delivery_status=DeliveryStatus(status) if status else None,
         error_message=row["error_message"],
         is_read=bool(row["is_read"]),
+        delivered_at=row["delivered_at"],
+        read_at=row["read_at"],
     )

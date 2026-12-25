@@ -15,10 +15,16 @@ from hermit.core.events import (
     MessageUpdated,
     QuarantineChanged,
 )
-from hermit.core.outbound_worker import OutboundTimings, OutboundWorker
+from hermit.core.outbound_worker import OutboundWorker, Outgoing
 from hermit.core.transport import MessageTransport, RouteInfo
 from hermit.models.contact import ContactState
-from hermit.models.message import Conversation, IncomingMessage, Message, SignatureState
+from hermit.models.message import (
+    Conversation,
+    DeliveryStatus,
+    IncomingMessage,
+    Message,
+    SignatureState,
+)
 from hermit.storage.database import Database
 from hermit.storage.repositories import (
     BlockedUserRepository,
@@ -49,8 +55,9 @@ class MessagingService:
         quarantine: QuarantineRepository,
         blocked: BlockedUserRepository,
         policy: Callable[[], MessagePolicy],
+        outbound: OutboundWorker,
+        on_protocol_event: Callable[[IncomingMessage, float], None],
         publish: Callable[[Event], None],
-        timings: OutboundTimings | None = None,
     ) -> None:
         self._db = database
         self._contacts = contacts
@@ -61,7 +68,9 @@ class MessagingService:
         self._publish = publish
         self._transport: MessageTransport | None = None
         self._incoming_lock = threading.Lock()
-        self._outbound = OutboundWorker(messages, publish, timings)
+        self._outbound = outbound
+        #: Gets verified messages with the Hermit extension, and the time of their arrival.
+        self._on_protocol_event = on_protocol_event
 
     # --- Lifecycle ----------------------------------------------------------------------------
 
@@ -98,7 +107,7 @@ class MessagingService:
         message = self._messages.add_outgoing(peer_address, content, time.time())
         self._publish(MessageAdded(message))
         self._publish(ConversationsChanged())
-        self._outbound.enqueue(message)
+        self._outbound.enqueue(self.delivery_of(message))
         return message
 
     def retry(self, message_id: int) -> bool:
@@ -111,8 +120,24 @@ class MessagingService:
         if message is None:
             return False
         self._publish(MessageUpdated(message))
-        self._outbound.enqueue(message)
+        self._outbound.enqueue(self.delivery_of(message))
         return True
+
+    def delivery_of(self, message: Message) -> Outgoing:
+        """What the outbound worker needs to send a direct message."""
+
+        def report(status: DeliveryStatus, error: str | None, protocol_id: str | None) -> None:
+            updated = self._messages.set_status(message.id, status, error, protocol_id, time.time())
+            if updated is not None:
+                self._publish(MessageUpdated(updated))
+
+        return Outgoing(
+            key=("message", message.id),
+            address=message.peer_address,
+            text=message.content,
+            timestamp=message.created_at,
+            report=report,
+        )
 
     def _require_contact(self, address: str) -> None:
         contact = self._contacts.by_address(address)
@@ -144,11 +169,16 @@ class MessagingService:
         self._recheck_quarantine(address)
 
     def _store(self, incoming: IncomingMessage, received_at: float) -> None:
+        if incoming.extension is not None:
+            # Never shown as a message, even if this version does not understand it.
+            if not self._blocked.contains(incoming.source_address):
+                self._on_protocol_event(incoming, received_at)
+            return
         if not incoming.text and not incoming.note:
             log.info("Ignored an LXMF message without text")
             return
         address = incoming.source_address
-        if not self._is_welcome(address):
+        if not self.is_welcome(address):
             return
         with self._db.transaction():
             if self._contacts.by_address(address) is None:
@@ -178,7 +208,7 @@ class MessagingService:
         self._publish(MessageAdded(message))
         self._publish(ConversationsChanged())
 
-    def _is_welcome(self, address: str) -> bool:
+    def is_welcome(self, address: str) -> bool:
         """Apply the privacy settings to the address of a sender.
 
         The message has already reached this computer, and LXMF has confirmed that to the
@@ -195,7 +225,7 @@ class MessagingService:
 
     def _hold_back(self, incoming: IncomingMessage) -> None:
         source = incoming.source_address
-        if not self._is_welcome(source):
+        if not self.is_welcome(source):
             return
         if (
             self._quarantine.count() >= MAX_QUARANTINED

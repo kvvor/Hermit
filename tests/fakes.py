@@ -1,12 +1,16 @@
 """Test doubles. They are only used in unit and UI tests, never by production code."""
 
+import hashlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+from RNS.vendor import umsgpack
 
 from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
-from hermit.config.settings import MessagePolicy
-from hermit.core.contact_service import ContactService
+from hermit.config.settings import MessagePolicy, Settings
+from hermit.core import protocol
+from hermit.core import services as core_services
 from hermit.core.messaging_service import MessagingService
 from hermit.core.outbound_worker import OutboundTimings
 from hermit.core.transport import RouteInfo
@@ -17,6 +21,7 @@ from hermit.storage.repositories import (
     BlockedUserRepository,
     ContactRepository,
     MessageRepository,
+    OutboxRepository,
     QuarantineRepository,
 )
 
@@ -31,6 +36,16 @@ class Submission:
     text: str
     timestamp: float
     report: Callable[[DeliveryOutcome], None]
+    extension: dict | None = None
+
+    @property
+    def event(self) -> protocol.Event:
+        return protocol.parse(self.extension)
+
+
+def protocol_id(address: str, text: str, timestamp: float, extension: object = None) -> str:
+    """Like LXMF: the same content at the same time has the same id."""
+    return hashlib.sha256(repr((address, text, timestamp, extension)).encode()).hexdigest()
 
 
 @dataclass
@@ -45,6 +60,10 @@ class FakeTransport:
     submit_error: Exception | None = None
     #: Signature results returned by :meth:`verify`, by raw message bytes.
     verified: dict[bytes, IncomingMessage] = field(default_factory=dict)
+    #: Capabilities of other programs. Without an entry, nobody can be reached.
+    answers: dict[str, object] = field(default_factory=dict)
+    answers_at_once: bool = True
+    questions: list[str] = field(default_factory=list)
 
     def network_available(self) -> bool:
         return self.online
@@ -55,11 +74,18 @@ class FakeTransport:
     def request_path(self, address: str) -> None:
         self.path_requests.append(address)
 
-    def submit(self, address, text, timestamp, on_outcome) -> str:
+    def submit(self, address, text, timestamp, on_outcome, extension=None) -> str:
         if self.submit_error is not None:
             raise self.submit_error
-        self.submissions.append(Submission(address, text, timestamp, on_outcome))
-        return f"{address[:4]}-{timestamp}-{text}"
+        self.submissions.append(Submission(address, text, timestamp, on_outcome, extension))
+        return protocol_id(address, text, timestamp, extension)
+
+    def ask_capabilities(self, address, on_answer) -> None:
+        self.questions.append(address)
+        if address in self.answers:
+            on_answer(True, self.answers[address])
+        elif self.answers_at_once:
+            on_answer(False, None)
 
     def verify(self, raw: bytes) -> IncomingMessage:
         return self.verified[raw]
@@ -78,6 +104,7 @@ def incoming(
     signature: SignatureState = SignatureState.VALID,
     note: str | None = None,
     raw: bytes = b"raw",
+    extension: object = None,
 ) -> IncomingMessage:
     return IncomingMessage(
         source_address=source,
@@ -87,50 +114,160 @@ def incoming(
         sent_at=1_800_000_000.0,
         signature=signature,
         raw=raw,
+        extension=extension,
     )
 
 
-class Services:
-    """Real services on a real database, connected to a fake network."""
+class Clock:
+    """A time that only passes when a test wants it."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, now: float = 1_800_000_000.0) -> None:
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class Services:
+    """Real services on a real database, connected to a fake network.
+
+    No thread is started. :meth:`run` does the work of the background threads.
+    """
+
+    def __init__(self, database: Database, own_address: str = OWN) -> None:
+        self.database = database
         self.events = []
         self.contact_repository = ContactRepository(database)
         self.message_repository = MessageRepository(database)
         self.quarantine_repository = QuarantineRepository(database)
         self.blocked_repository = BlockedUserRepository(database)
-        self.policy = MessagePolicy.REQUESTS
-        self.contacts = ContactService(
-            database,
-            self.contact_repository,
-            self.message_repository,
-            self.blocked_repository,
-            OWN,
-            self.events.append,
+        self.outbox_repository = OutboxRepository(database)
+        self.settings = Settings()
+        self.clock = Clock()
+        self.core = core_services.Services(
+            database, own_address, lambda: self.settings, self.events.append, FAST, self.clock
         )
-        self.messaging = self.new_messaging(database)
+        self.contacts = self.core.contacts
+        self.messaging = self.core.messaging
+        self.receipts = self.core.receipts
+        self.outbox = self.core.outbox
+        self.capabilities = self.core.capabilities
         self.transport = FakeTransport()
+
+    @property
+    def policy(self) -> MessagePolicy:
+        return self.settings.message_policy
+
+    @policy.setter
+    def policy(self, value: MessagePolicy) -> None:
+        self.settings = replace(self.settings, message_policy=value)
+
+    @property
+    def send_receipts(self) -> bool:
+        return self.settings.send_read_receipts
+
+    @send_receipts.setter
+    def send_receipts(self, value: bool) -> None:
+        self.settings = replace(self.settings, send_read_receipts=value)
 
     def new_messaging(
         self, database: Database, timings: OutboundTimings | None = None
     ) -> MessagingService:
-        return MessagingService(
-            database,
-            self.contact_repository,
-            self.message_repository,
-            self.quarantine_repository,
-            self.blocked_repository,
-            lambda: self.policy,
-            self.events.append,
-            timings,
-        )
+        """The same service with a real clock, as it is after the next start."""
+        return core_services.Services(
+            database, OWN, lambda: self.settings, self.events.append, timings
+        ).messaging
 
     def connect(self) -> None:
-        self.contacts.attach(self.transport)
-        self.messaging.attach(self.transport)
+        self.core.attach(self.transport)
+
+    def run(self, seconds: float = 0.0) -> None:
+        """Let time pass, and do everything that is due then."""
+        self.clock.now += seconds
+        outbound = self.core.outbound
+        for _ in range(5):  # Results can make further events due.
+            self.outbox.process()
+            while not outbound._inbox.empty():
+                outbound.process(outbound._inbox.get())
+            outbound.process()
 
     def events_of(self, kind: type) -> list:
         return [event for event in self.events if isinstance(event, kind)]
+
+
+class Exchange:
+    """Passes messages between several :class:`Services`, in the format of the real network.
+
+    It has no routes, links or keys. Whether real programs understand each other is tested in
+    tests/integration.
+    """
+
+    def __init__(self) -> None:
+        self.nodes: dict[str, Services] = {}
+        self.offline: set[str] = set()
+        #: Everything that was transmitted, as (source, submission).
+        self.transmitted: list[tuple[str, Submission]] = []
+
+    def add(self, address: str, services: Services) -> Services:
+        self.nodes[address] = services
+        services.connect()
+        services.transport.route_info = lambda _address: RouteInfo(identity_known=True, hops=1)
+        services.transport.ask_capabilities = lambda target, on_answer: self._ask(
+            address, target, on_answer
+        )
+        return services
+
+    def _ask(self, source: str, target: str, on_answer) -> None:
+        if target in self.offline or target not in self.nodes:
+            on_answer(False, None)
+        else:
+            on_answer(True, self.nodes[target].core.capabilities_for(source))
+
+    def run(self, seconds: float = 0.0) -> None:
+        """Let time pass on all nodes, and transmit until nothing is left to do."""
+        for services in self.nodes.values():
+            services.clock.now += seconds
+        for _ in range(20):
+            for services in self.nodes.values():
+                services.run()
+            if not self._transmit():
+                return
+        raise AssertionError("The nodes do not stop answering each other")
+
+    def _transmit(self) -> bool:
+        waiting = []
+        for source, services in self.nodes.items():
+            waiting += [(source, submission) for submission in services.transport.submissions]
+            services.transport.submissions.clear()
+        for source, submission in waiting:
+            if source in self.offline or submission.address in self.offline:
+                submission.report(DeliveryOutcome.NOT_SENT)
+                continue
+            self.transmitted.append((source, submission))
+            if submission.address in self.nodes:
+                self.deliver(source, submission)
+            submission.report(DeliveryOutcome.DELIVERED)
+        return bool(waiting)
+
+    def deliver(self, source: str, submission: Submission) -> None:
+        extension = submission.extension
+        if extension is not None:
+            extension = umsgpack.unpackb(umsgpack.packb(extension))
+        message = incoming(
+            source,
+            submission.text,
+            protocol_id(submission.address, submission.text, submission.timestamp, extension),
+            extension=extension,
+        )
+        self.nodes[submission.address].messaging.handle_incoming(message)
+
+    def events(self, source: str | None = None) -> list[protocol.Event]:
+        """All events of the Hermit protocol that were transmitted."""
+        return [
+            submission.event
+            for sender, submission in self.transmitted
+            if submission.extension is not None and source in (None, sender)
+        ]
 
 
 FAST = OutboundTimings(
@@ -149,8 +286,7 @@ class OfflineApplication(HermitApplication):
 
     def _start_network(self, config: NetworkConfig) -> None:
         self.network_configs.append(config)
-        self.contacts.attach(self.transport)
-        self.messaging.attach(self.transport)
+        self._services.attach(self.transport)
 
 
 class Restarts:

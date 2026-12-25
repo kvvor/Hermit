@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from hermit.config.paths import AppPaths
+from hermit.core.identity_service import IdentityStore
 from hermit.storage.database import Database
 from hermit.storage.repositories import SettingsRepository
 
@@ -118,6 +119,34 @@ def stored_messages(data_dir: Path) -> list[tuple]:
         database.close()
 
 
+class PlainNode:
+    """A running ``plain_lxmf.py``: another LXMF program with a prepared identity."""
+
+    def __init__(self, source: Path, directory: Path, port: int, recipient: str) -> None:
+        prepared = AppPaths(source)
+        stamps = Path("storage", "stamps")
+        shutil.copytree(prepared.reticulum_dir / stamps, directory / stamps)
+        (stamp,) = (directory / stamps).iterdir()
+        self.address = stamp.stem
+        # Hermit protects its identity files, so other programs cannot read them.
+        identity_file = directory / "identity"
+        IdentityStore(prepared.identity_file).load().to_file(str(identity_file))
+        self._stop_file = directory / "stop"
+        self._program = Program(
+            HERE / "plain_lxmf.py", directory, identity_file, port, recipient,
+            "hello from another program", self._stop_file,
+        )  # fmt: skip
+
+    def finish(self) -> list[dict]:
+        """End the program and return the text and fields of all received messages."""
+        self._stop_file.touch()
+        return self._program.finish()
+
+    def kill(self) -> None:
+        if self._program.returncode is None:
+            self._program.stop()
+
+
 class AgentError(Exception):
     """A command was refused by Hermit."""
 
@@ -207,11 +236,17 @@ class Agent:
         assert event is not None
         return event
 
-    def until(self, path: str, expected: Callable[[object], object], timeout: float = 30) -> object:
+    def until(
+        self,
+        path: str,
+        expected: Callable[[object], object],
+        timeout: float = 30,
+        arguments: tuple = (),
+    ) -> object:
         """Repeat a query until its result is as expected."""
         deadline = time.monotonic() + timeout
         while True:
-            result = self.call(path)
+            result = self.call(path, *arguments)
             if expected(result):
                 return result
             if time.monotonic() > deadline:

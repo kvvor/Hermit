@@ -1,6 +1,6 @@
-"""Path discovery and submission of outgoing messages.
+"""Path discovery and submission of everything that is sent.
 
-One thread runs a small state machine for every message that is on its way:
+One thread runs a small state machine for every delivery to one recipient:
 
     PENDING -> DISCOVERING -> SENDING -> DELIVERED | FAILED | UNKNOWN
 
@@ -13,14 +13,13 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from hermit.core.capabilities import Capabilities
 from hermit.core.errors import HermitError
-from hermit.core.events import Event, MessageUpdated
 from hermit.core.transport import MessageTransport
-from hermit.models.message import DeliveryOutcome, DeliveryStatus, Message
-from hermit.storage.repositories import MessageRepository
+from hermit.models.message import DeliveryOutcome, DeliveryStatus
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +33,10 @@ NOT_REACHED = "The recipient could not be reached. They may be offline."
 REJECTED = "The recipient refused the message."
 UNCONFIRMED = "The message was transmitted, but no delivery confirmation was received."
 INTERNAL_ERROR = "The message could not be sent because of an unexpected error."
+UNSUPPORTED = "The program of the recipient does not support this."
+
+#: Called with the new status, the reason of a failure, and the LXMF id as soon as it exists.
+type Report = Callable[[DeliveryStatus, str | None, str | None], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,9 +52,27 @@ class OutboundTimings:
     poll_interval: float = 0.5
 
 
+@dataclass(frozen=True, slots=True)
+class Outgoing:
+    """One LXMF message for one recipient."""
+
+    #: Identifies the delivery in all attempts, for example ("message", 12).
+    key: tuple[str, int]
+    address: str
+    text: str
+    #: Part of the LXMF id. It has to be the same in all attempts.
+    timestamp: float
+    #: Called on the thread of the worker.
+    report: Report
+    #: Event of the Hermit protocol.
+    extension: Mapping[str, object] | None = None
+    #: Part of the Hermit protocol that the program of the recipient must understand.
+    requires: str | None = None
+
+
 @dataclass(slots=True)
 class _Job:
-    message: Message
+    item: Outgoing
     attempt: int
     enqueued_at: float
     discovery_started_at: float | None = None
@@ -59,9 +80,17 @@ class _Job:
 
 @dataclass(frozen=True, slots=True)
 class _Outcome:
-    message_id: int
+    item: Outgoing
     attempt: int
     outcome: DeliveryOutcome
+
+
+@dataclass(frozen=True, slots=True)
+class _Answer:
+    """The program of a recipient was asked what it supports."""
+
+    address: str
+    reached: bool
 
 
 class _Wake:
@@ -75,20 +104,21 @@ class _Stop:
 class OutboundWorker:
     def __init__(
         self,
-        messages: MessageRepository,
-        publish: Callable[[Event], None],
+        capabilities: Capabilities,
         timings: OutboundTimings | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._messages = messages
-        self._publish = publish
+        self._capabilities = capabilities
         self._timings = timings or OutboundTimings()
         self._clock = clock
         self._transport: MessageTransport | None = None
-        self._inbox: queue.SimpleQueue[Message | _Outcome | _Wake | _Stop] = queue.SimpleQueue()
+        self._inbox: queue.SimpleQueue[Outgoing | _Outcome | _Answer | _Wake | _Stop] = (
+            queue.SimpleQueue()
+        )
         # The attributes below belong to the worker thread.
-        self._waiting: dict[int, _Job] = {}
-        self._attempts: dict[int, int] = {}
+        self._waiting: dict[tuple[str, int], _Job] = {}
+        self._attempts: dict[tuple[str, int], int] = {}
+        self._asked: set[str] = set()
         self._path_requested_at: dict[str, float] = {}
         self._thread = threading.Thread(target=self._run, name="hermit-outbound", daemon=True)
 
@@ -102,8 +132,8 @@ class OutboundWorker:
         """Hand over no more messages. Results of submitted ones are still accepted."""
         self._transport = None
 
-    def enqueue(self, message: Message) -> None:
-        self._inbox.put(message)
+    def enqueue(self, item: Outgoing) -> None:
+        self._inbox.put(item)
 
     def wake(self) -> None:
         self._inbox.put(_Wake())
@@ -133,17 +163,29 @@ class OutboundWorker:
             except Exception:  # one bad message must not stop all others
                 log.exception("Outbound processing failed")
 
-    def process(self, item: Message | _Outcome | _Wake | None = None) -> None:
-        """Handle one inbox item and advance all waiting messages."""
+    def process(self, item: Outgoing | _Outcome | _Answer | _Wake | None = None) -> None:
+        """Handle one inbox item and advance everything that is waiting."""
         now = self._clock()
-        if isinstance(item, Message):
-            attempt = self._attempts.get(item.id, 0) + 1
-            self._attempts[item.id] = attempt
-            self._waiting[item.id] = _Job(item, attempt, now)
+        if isinstance(item, Outgoing):
+            attempt = self._attempts.get(item.key, 0) + 1
+            self._attempts[item.key] = attempt
+            self._waiting[item.key] = _Job(item, attempt, now)
         elif isinstance(item, _Outcome):
             self._finish(item)
+        elif isinstance(item, _Answer):
+            self._asked.discard(item.address)
+            if not item.reached:
+                for job in self._jobs_that_need_an_answer(item.address):
+                    self._give_up(job, NOT_REACHED)
         for job in list(self._waiting.values()):
             self._advance(job, now)
+
+    def _jobs_that_need_an_answer(self, address: str) -> list[_Job]:
+        return [
+            job
+            for job in self._waiting.values()
+            if job.item.address == address and job.item.requires is not None
+        ]
 
     def _advance(self, job: _Job, now: float) -> None:
         transport = self._transport
@@ -153,15 +195,16 @@ class OutboundWorker:
                 self._give_up(job, NO_NETWORK)
             return
 
-        address = job.message.peer_address
+        address = job.item.address
         route = transport.route_info(address)
         if route.identity_known and route.hops is not None:
-            self._submit(job, transport)
+            if self._is_understood(job, transport):
+                self._submit(job, transport)
             return
 
         if job.discovery_started_at is None:
             job.discovery_started_at = now
-            self._set_status(job.message.id, DeliveryStatus.DISCOVERING)
+            self._report(job.item, DeliveryStatus.DISCOVERING)
         if now - job.discovery_started_at >= limits.discovery_timeout:
             self._give_up(job, NO_ROUTE if route.identity_known else NO_IDENTITY)
             return
@@ -170,55 +213,73 @@ class OutboundWorker:
             self._path_requested_at[address] = now
             transport.request_path(address)
 
+    def _is_understood(self, job: _Job, transport: MessageTransport) -> bool:
+        """Check that the recipient can read the event. The answer may arrive later."""
+        feature, address = job.item.requires, job.item.address
+        if feature is None:
+            return True
+        supported = self._capabilities.supports(address, feature)
+        if supported is None and address not in self._asked:
+
+            def on_answer(reached: bool, answer: object) -> None:
+                if reached:
+                    self._capabilities.learn(address, answer)
+                self._inbox.put(_Answer(address, reached))
+
+            self._asked.add(address)
+            transport.ask_capabilities(address, on_answer)
+        if supported is False:
+            self._give_up(job, UNSUPPORTED)
+        return bool(supported)
+
     def _submit(self, job: _Job, transport: MessageTransport) -> None:
-        message = job.message
-        del self._waiting[message.id]
+        item = job.item
+        del self._waiting[item.key]
         # Stored before the hand-over: if Hermit stops now, the result is uncertain, and the
         # next start must not claim that the message was never sent.
-        self._set_status(message.id, DeliveryStatus.SENDING)
+        self._report(item, DeliveryStatus.SENDING)
 
-        def report(outcome: DeliveryOutcome) -> None:
-            self._inbox.put(_Outcome(message.id, job.attempt, outcome))
+        def on_outcome(outcome: DeliveryOutcome) -> None:
+            self._inbox.put(_Outcome(item, job.attempt, outcome))
 
         try:
             protocol_id = transport.submit(
-                message.peer_address, message.content, message.created_at, report
+                item.address, item.text, item.timestamp, on_outcome, item.extension
             )
         except HermitError as exc:
-            self._set_status(message.id, DeliveryStatus.FAILED, exc.user_message)
+            self._report(item, DeliveryStatus.FAILED, exc.user_message)
         except Exception:  # reported to the user as a failed message
-            log.exception("Message %d could not be handed to LXMF", message.id)
-            self._set_status(message.id, DeliveryStatus.FAILED, INTERNAL_ERROR)
+            log.exception("The %s %d could not be handed to LXMF", *item.key)
+            self._report(item, DeliveryStatus.FAILED, INTERNAL_ERROR)
         else:
-            self._set_status(message.id, DeliveryStatus.SENDING, protocol_id=protocol_id)
+            self._report(item, DeliveryStatus.SENDING, protocol_id=protocol_id)
 
     def _finish(self, result: _Outcome) -> None:
+        item = result.item
         if result.outcome is DeliveryOutcome.DELIVERED:
             # A proof is valid for every attempt, because all attempts are the same message.
-            self._waiting.pop(result.message_id, None)
-            self._set_status(result.message_id, DeliveryStatus.DELIVERED)
+            self._waiting.pop(item.key, None)
+            self._report(item, DeliveryStatus.DELIVERED)
             return
-        if self._attempts.get(result.message_id) != result.attempt:
+        if self._attempts.get(item.key) != result.attempt:
             log.info("Ignored a late result of an earlier attempt")
             return
         if result.outcome is DeliveryOutcome.UNCONFIRMED:
-            self._set_status(result.message_id, DeliveryStatus.UNKNOWN, UNCONFIRMED)
+            self._report(item, DeliveryStatus.UNKNOWN, UNCONFIRMED)
         else:
             reason = REJECTED if result.outcome is DeliveryOutcome.REJECTED else NOT_REACHED
-            self._set_status(result.message_id, DeliveryStatus.FAILED, reason)
+            self._report(item, DeliveryStatus.FAILED, reason)
 
     def _give_up(self, job: _Job, reason: str) -> None:
-        del self._waiting[job.message.id]
-        self._set_status(job.message.id, DeliveryStatus.FAILED, reason)
+        self._waiting.pop(job.item.key, None)
+        self._report(job.item, DeliveryStatus.FAILED, reason)
 
-    def _set_status(
-        self,
-        message_id: int,
+    @staticmethod
+    def _report(
+        item: Outgoing,
         status: DeliveryStatus,
         error: str | None = None,
         protocol_id: str | None = None,
     ) -> None:
-        updated = self._messages.set_status(message_id, status, error, protocol_id)
-        if updated is not None:
-            log.info("Message %d is now %s", message_id, status)
-            self._publish(MessageUpdated(updated))
+        log.info("The %s %d is now %s", *item.key, status)
+        item.report(status, error, protocol_id)

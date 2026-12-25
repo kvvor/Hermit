@@ -34,18 +34,17 @@ class Outbound:
     def __init__(self, services: Services) -> None:
         self.services = services
         self.clock = Clock()
-        self.worker = OutboundWorker(
-            services.message_repository, services.events.append, FAST, self.clock
-        )
+        self.worker = OutboundWorker(services.capabilities, FAST, self.clock)
         self.worker.attach(services.transport)
 
     def send(self, text="hello", peer=ALICE):
         message = self.services.message_repository.add_outgoing(peer, text, time.time())
-        self.worker.process(message)
+        self.worker.process(self.services.messaging.delivery_of(message))
         return message.id
 
     def retry(self, message_id):
-        self.worker.process(self.services.message_repository.restart(message_id))
+        message = self.services.message_repository.restart(message_id)
+        self.worker.process(self.services.messaging.delivery_of(message))
 
     def step(self, seconds=0.0):
         self.clock.now += seconds

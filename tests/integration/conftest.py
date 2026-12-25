@@ -10,6 +10,7 @@ from nodes import (
     Agent,
     Hub,
     Nodes,
+    PlainNode,
     Program,
     copy_profile,
     free_port,
@@ -148,3 +149,17 @@ def public(tmp_path, prepared, hub):
     yield start
     for agent in agents:
         agent.kill()
+
+
+@pytest.fixture
+def plain_lxmf_node(tmp_path, prepared, hub):
+    """Starts another LXMF program that writes to the given address."""
+    nodes = []
+
+    def start(recipient: str) -> PlainNode:
+        nodes.append(PlainNode(prepared["c"], tmp_path / "plain", hub.port, recipient))
+        return nodes[-1]
+
+    yield start
+    for node in nodes:
+        node.kill()

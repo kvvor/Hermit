@@ -2,7 +2,7 @@
 
 import logging
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 import LXMF
@@ -11,8 +11,10 @@ from LXMF.LXMF import display_name_from_app_data
 
 from hermit.core.errors import NetworkError
 from hermit.core.identity_service import LXMF_DELIVERY_ASPECT, delivery_address
+from hermit.core.protocol import NAMESPACE
 from hermit.core.transport import RouteInfo
 from hermit.models.message import DeliveryOutcome, IncomingMessage, SignatureState
+from hermit.network.capability_query import REQUEST_PATH, CapabilityQuery
 from hermit.utils.validation import MAX_INCOMING_CHARS, clean_single_line, plausible_timestamp
 
 log = logging.getLogger(__name__)
@@ -42,6 +44,7 @@ class LxmfService:
         on_message: Callable[[IncomingMessage], None],
         on_announce: Callable[[str], None],
         network_available: Callable[[], bool],
+        capabilities_for: Callable[[str], object | None],
     ) -> None:
         self.address = delivery_address(identity)
         self._storage_parent = storage_parent
@@ -50,6 +53,7 @@ class LxmfService:
         self._on_message = on_message
         self._on_announce = on_announce
         self._network_available = network_available
+        self._capabilities_for = capabilities_for
         self._router: LXMF.LXMRouter | None = None
         self._destination: RNS.Destination | None = None
 
@@ -83,6 +87,9 @@ class LxmfService:
             ) from exc
         if destination is None or destination.hash.hex() != self.address:
             raise NetworkError("The LXMF address does not match the local identity.")
+        destination.register_request_handler(
+            REQUEST_PATH, self._answer_capability_request, allow=RNS.Destination.ALLOW_ALL
+        )
         self._router, self._destination = router, destination
         RNS.Transport.register_announce_handler(_DeliveryAnnounceHandler(self._on_announce))
         log.info("LXMF %s started", LXMF.__version__)
@@ -148,23 +155,19 @@ class LxmfService:
         text: str,
         timestamp: float,
         on_outcome: Callable[[DeliveryOutcome], None],
+        extension: Mapping[str, object] | None = None,
     ) -> str:
         router, source = self._require()
-        target = bytes.fromhex(address)
-        identity = RNS.Identity.recall(target)
-        if identity is None:
-            raise NetworkError("The identity of the recipient is not known yet.")
-        destination = RNS.Destination(
-            identity,
-            RNS.Destination.OUT,
-            RNS.Destination.SINGLE,
-            *LXMF_DELIVERY_ASPECT.split("."),
-        )
-        if destination.hash != target:
-            raise NetworkError("The recipient identity does not belong to this address.")
-
+        fields = None
+        if extension is not None:
+            fields = {LXMF.FIELD_CUSTOM_TYPE: NAMESPACE, LXMF.FIELD_CUSTOM_DATA: dict(extension)}
         message = LXMF.LXMessage(
-            destination, source, text, title="", desired_method=LXMF.LXMessage.DIRECT
+            self._destination_of(address),
+            source,
+            text,
+            title="",
+            fields=fields,
+            desired_method=LXMF.LXMessage.DIRECT,
         )
         # LXMF derives the message id from the content and this timestamp. Keeping it for
         # retries lets the recipient recognise a repeated message as a duplicate.
@@ -173,6 +176,20 @@ class LxmfService:
         message.register_failed_callback(lambda m: on_outcome(_outcome(m)))
         router.handle_outbound(message)
         return message.hash.hex()
+
+    def ask_capabilities(self, address: str, on_answer: Callable[[bool, object], None]) -> None:
+        try:
+            router, _ = self._require()
+            CapabilityQuery(
+                self._identity,
+                self._destination_of(address),
+                router.open_link_to(bytes.fromhex(address)),
+                lambda link: router.adopt(bytes.fromhex(address), link),
+                on_answer,
+            )
+        except Exception:  # the event is repeated later
+            log.exception("The capabilities of another program could not be requested")
+            on_answer(False, None)
 
     def verify(self, raw: bytes) -> IncomingMessage:
         return _to_incoming(LXMF.LXMessage.unpack_from_bytes(raw))
@@ -222,6 +239,38 @@ class LxmfService:
             RNS.Identity.remember(link.link_id, destination, identity.get_public_key())
         self._on_announce(destination.hex())
 
+    def _destination_of(self, address: str) -> RNS.Destination:
+        """The LXMF address of another user. Its identity must be known."""
+        target = bytes.fromhex(address)
+        identity = RNS.Identity.recall(target)
+        if identity is None:
+            raise NetworkError("The identity of the recipient is not known yet.")
+        destination = RNS.Destination(
+            identity,
+            RNS.Destination.OUT,
+            RNS.Destination.SINGLE,
+            *LXMF_DELIVERY_ASPECT.split("."),
+        )
+        if destination.hash != target:
+            raise NetworkError("The recipient identity does not belong to this address.")
+
+        # The other side can also ask on links that this node has opened to it. That matters if
+        # there is no route back, because this node was not announced.
+        def answer(_path, _data, _request_id, _link_id, _identity, _requested_at) -> object | None:
+            return self._capabilities_for(address)
+
+        destination.register_request_handler(REQUEST_PATH, answer, allow=RNS.Destination.ALLOW_ALL)
+        return destination
+
+    def _answer_capability_request(
+        self, _path, _data, _request_id, _link_id, remote_identity, _requested_at
+    ) -> object | None:
+        """Called by RNS on its own thread. Without a proven identity there is no answer."""
+        if remote_identity is None:
+            return None
+        address = RNS.Destination.hash_from_name_and_identity(LXMF_DELIVERY_ASPECT, remote_identity)
+        return self._capabilities_for(address.hex())
+
     def _handle_delivery(self, message: LXMF.LXMessage) -> None:
         """Called by LXMF on one of its own threads."""
         try:
@@ -242,6 +291,27 @@ class _Router(LXMF.LXMRouter):
     def delivery_remote_identified(self, link: RNS.Link, identity: RNS.Identity) -> None:
         super().delivery_remote_identified(link, identity)
         self._on_identified(link, identity)  # RNS catches and logs exceptions of callbacks.
+
+    def open_link_to(self, target: bytes) -> RNS.Link | None:
+        """An open link on which the other side already knows who this node is.
+
+        That is a link on which this node has identified itself, or one that the other side has
+        opened to exactly this node.
+        """
+        own, other = self.direct_links.get(target), self.backchannel_links.get(target)
+        if own is not None and getattr(own, "backchannel_identified", False):
+            candidates = (own, other)
+        else:
+            candidates = (other,)
+        for link in candidates:
+            if link is not None and link.status == RNS.Link.ACTIVE:
+                return link
+        return None
+
+    def adopt(self, target: bytes, link: RNS.Link) -> None:
+        """Use an open link for messages in both directions, unless there already is one."""
+        if self.direct_links.setdefault(target, link) is link:
+            self.delivery_link_established(link)
 
     def process_outbound(self, sender: object = None) -> None:
         """Be ready for answers on own links before LXMF identifies this node on them.
@@ -326,7 +396,16 @@ def _to_incoming(message: LXMF.LXMessage) -> IncomingMessage:
         sent_at=plausible_timestamp(message.timestamp),
         signature=signature,
         raw=bytes(message.packed),
+        extension=_extension(fields),
     )
+
+
+def _extension(fields: dict) -> object | None:
+    """The data of a Hermit event. An event without data is reported as an invalid one."""
+    if fields.get(LXMF.FIELD_CUSTOM_TYPE) not in (NAMESPACE, NAMESPACE.encode()):
+        return None
+    data = fields.get(LXMF.FIELD_CUSTOM_DATA)
+    return {} if data is None else data
 
 
 def _decode_text(value: object) -> tuple[str, bool]:

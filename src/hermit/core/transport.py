@@ -4,7 +4,7 @@
 fake one, which keeps the business rules testable without a network.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -39,10 +39,19 @@ class MessageTransport(Protocol):
         text: str,
         timestamp: float,
         on_outcome: Callable[[DeliveryOutcome], None],
+        extension: Mapping[str, object] | None = None,
     ) -> str:
         """Hand a message to LXMF and return its protocol message id.
 
-        ``on_outcome`` is called later, from another thread.
+        ``extension`` is an event of the Hermit protocol. ``on_outcome`` is called later, from
+        another thread.
+        """
+
+    def ask_capabilities(self, address: str, on_answer: Callable[[bool, object], None]) -> None:
+        """Ask the program of another user what it supports. The route must be known.
+
+        ``on_answer`` is called once, from another thread. Its arguments are whether the other
+        side could be reached, and the unchecked answer or ``None``.
         """
 
     def verify(self, raw: bytes) -> IncomingMessage:

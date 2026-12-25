@@ -40,6 +40,12 @@ class ContactService:
     def get(self, address: str) -> Contact | None:
         return self._contacts.by_address(address)
 
+    def is_accepted(self, address: str) -> bool:
+        """True if the user knows this address and has not blocked it."""
+        contact = self._contacts.by_address(address)
+        is_contact = contact is not None and contact.state is ContactState.ACCEPTED
+        return is_contact and not self.is_blocked(address)
+
     def accepted(self) -> list[Contact]:
         """All contacts that are not blocked, by name."""
         blocked = set(self.blocked_addresses())

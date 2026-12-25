@@ -44,11 +44,35 @@ def test_nothing_is_announced_unless_the_user_wants_it(public, hub):
     bob.wait_status(address_ready=True)
     bob.until("network_status", lambda s: s["tcp"]["state"] == "connected")
     time.sleep(3)
-    assert bob.find("AddressAnnounced") is None
+    assert bob.find("AddressAnnounced") is None and not bob.call("has_announced")
 
-    # A request for the address is still answered. Messages would otherwise be impossible.
+    # The hub has forgotten the way to Bob. After an announcement he can be found again.
+    bob.call("announce")
     alice.add_contact("Bob", bob.address)
     alice.wait_delivery(alice.send(bob.address, "found you"))
+
+
+def test_whoever_is_not_announced_can_still_write_first(public):
+    """Answers and read receipts use the connection that Alice has opened."""
+    alice, bob = public("a"), public("b", "--window")
+    for agent in (alice, bob):
+        agent.wait_status(address_ready=True)
+        agent.until("network_status", lambda s: s["tcp"]["state"] == "connected")
+    bob.call("announce")
+    bob.call("update_settings", send_read_receipts=True)
+    alice.add_contact("Bob", bob.address)
+    bob.add_contact("Alice", alice.address)
+    bob.call("window.workspace.open_conversation", alice.address)
+    question = alice.send(bob.address, "question")
+    alice.wait_delivery(question)
+    bob.wait_message("question")
+    bob.wait_delivery(bob.send(alice.address, "answer"))
+    alice.wait_event(
+        "MessageUpdated",
+        lambda e: e["message"]["id"] == question and e["message"]["read_at"],
+        timeout=40,
+    )
+    assert not alice.call("has_announced")
 
 
 def test_automatic_announcements_survive_a_restart(public):

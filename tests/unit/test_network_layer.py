@@ -285,6 +285,24 @@ def test_installed_libraries_still_have_the_expected_interfaces():
         "link",
         "identity",
     ]
+    # Private networks
+    assert {"ifac_netname", "ifac_netkey"} <= set(
+        inspect.signature(RNS.Reticulum._add_interface).parameters
+    )
+    # Questions about the capabilities of other programs
+    assert {"response_callback", "failed_callback", "timeout", "max_response_size"} <= set(
+        inspect.signature(RNS.Link.request).parameters
+    )
+    assert list(inspect.signature(RNS.Link.__init__).parameters)[1:4] == [
+        "destination",
+        "established_callback",
+        "closed_callback",
+    ]
+    assert "allow" in inspect.signature(RNS.Destination.register_request_handler).parameters
+    source = inspect.getsource(LXMF.LXMRouter)
+    assert "self.direct_links[delivery_destination_hash]" in source
+    assert "direct_link.backchannel_identified = True" in source
+    assert (LXMF.FIELD_CUSTOM_TYPE, LXMF.FIELD_CUSTOM_DATA) == (0xFB, 0xFC)
     identity = RNS.Identity()
     expected = RNS.Destination.hash(identity, "lxmf", "delivery").hex()
     assert delivery_address(identity) == expected

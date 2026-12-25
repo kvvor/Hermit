@@ -183,7 +183,8 @@ _V2 = (
         attempts        INTEGER NOT NULL DEFAULT 0
     )
     """,
-    "CREATE UNIQUE INDEX idx_outbox_topic ON outbox (recipient, topic) WHERE topic IS NOT NULL",
+    "CREATE INDEX idx_outbox_recipient ON outbox (recipient, topic)",
+    "CREATE INDEX idx_outbox_next_attempt ON outbox (next_attempt_at)",
     # Hermit 0.1 always announced the address. Contacts of an existing profile rely on that, so
     # it stays on, and the user is told about it once. New profiles start with it off.
     """

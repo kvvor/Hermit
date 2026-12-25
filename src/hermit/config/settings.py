@@ -40,7 +40,7 @@ class Settings:
     last_announced_at: float = 0.0
     #: Tell the user of an existing profile once that announcements can be switched off.
     announce_notice: bool = False
-    #: The user does not want to be reminded that the address was never announced.
+    #: The user does not want to be reminded that the address was not announced yet.
     announce_hint_hidden: bool = False
     message_policy: MessagePolicy = MessagePolicy.REQUESTS
     send_read_receipts: bool = False
