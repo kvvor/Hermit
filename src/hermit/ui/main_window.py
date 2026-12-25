@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -22,12 +23,14 @@ from hermit.core.events import (
     AddressAnnounced,
     ConversationsChanged,
     Event,
+    GroupChanged,
     InvalidMessageRejected,
     MessageAdded,
     MessageUpdated,
     NetworkStatusChanged,
     QuarantineChanged,
 )
+from hermit.models.group import Group, GroupState, group_id_of
 from hermit.models.network import NetworkStatus, TcpState
 from hermit.models.network_profile import NetworkMode, NetworkProfile
 from hermit.ui import icons, strings
@@ -44,10 +47,12 @@ from hermit.ui.components.widgets import (
     label,
     line,
     push_button,
-    set_tooltip,
 )
+from hermit.ui.conversation_view import ConversationView
 from hermit.ui.dialogs import ConfirmDialog, ContactDialog
 from hermit.ui.event_bridge import EventBridge
+from hermit.ui.group_dialogs import GroupDialog
+from hermit.ui.group_view import GroupView
 from hermit.ui.onboarding import OnboardingView
 from hermit.ui.settings_dialog import SettingsDialog
 from hermit.ui.theme import COLORS
@@ -59,6 +64,7 @@ _NOTICE_MS = 15_000
 
 class Sidebar(GrainSurface):
     new_contact_requested = Signal()
+    new_group_requested = Signal()
     settings_requested = Signal()
 
     def __init__(self, appearance: Appearance, profile: NetworkProfile) -> None:
@@ -71,9 +77,15 @@ class Sidebar(GrainSurface):
         self.search.addAction(
             icons.icon("search", 16, COLORS.text_muted), QLineEdit.ActionPosition.LeadingPosition
         )
-        self.new_contact = push_button(strings.NEW_CONTACT, "quiet", "plus")
-        set_tooltip(self.new_contact, f"{strings.NEW_CONTACT} (Ctrl+N)")
-        self.new_contact.clicked.connect(self.new_contact_requested)
+        self.new_conversation = push_button(strings.NEW_CONVERSATION, "quiet", "plus")
+        self.new_menu = QMenu(self.new_conversation)
+        self.new_contact = self.new_menu.addAction(icons.icon("user"), strings.NEW_CONTACT)
+        self.new_contact.setShortcut(QKeySequence(QKeySequence.StandardKey.New))
+        self.new_contact.triggered.connect(self.new_contact_requested)
+        self.new_group = self.new_menu.addAction(icons.icon("users"), strings.NEW_GROUP)
+        self.new_group.setShortcut(QKeySequence("Ctrl+G"))
+        self.new_group.triggered.connect(self.new_group_requested)
+        self.new_conversation.setMenu(self.new_menu)
         self.conversations = ConversationList()
         self.empty = label(role="secondary")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
@@ -103,7 +115,7 @@ class Sidebar(GrainSurface):
         tools.setContentsMargins(12, 0, 12, 8)
         tools.setSpacing(6)
         tools.addWidget(self.search)
-        tools.addWidget(self.new_contact)
+        tools.addWidget(self.new_conversation)
         connection = QVBoxLayout()
         connection.setSpacing(6)
         connection.addWidget(self.network)
@@ -185,6 +197,12 @@ class Workspace(QSplitter):
         self._app = app
         self.sidebar = Sidebar(appearance, app.network_profile)
         self.chat = ChatView(app.contacts, app.messaging, app.receipts)
+        self.group_chat = GroupView(
+            app.groups, app.group_messages, app.contacts, app.messaging, app.receipts
+        )
+        self.views = QStackedWidget()
+        self.views.addWidget(self.chat)
+        self.views.addWidget(self.group_chat)
         self.empty_state = AtmosphereSurface(appearance, COLORS.chat)
         empty = QVBoxLayout(self.empty_state)
         empty.addStretch(1)
@@ -195,7 +213,7 @@ class Workspace(QSplitter):
         chat_surface = GrainSurface(appearance, COLORS.chat)
         chat_layout = QVBoxLayout(chat_surface)
         chat_layout.setContentsMargins(0, 0, 0, 0)
-        chat_layout.addWidget(self.chat)
+        chat_layout.addWidget(self.views)
         self.stack = QStackedWidget()
         self.stack.addWidget(self.empty_state)
         self.stack.addWidget(chat_surface)
@@ -209,18 +227,28 @@ class Workspace(QSplitter):
         self.setSizes([300, 820])
 
         self.sidebar.conversations.opened.connect(self.open_conversation)
-        self.sidebar.conversations.confirmed.connect(self.chat.focus_input)
-        self.chat.closed.connect(self._show_empty_state)
+        self.sidebar.conversations.confirmed.connect(lambda: self.view.focus_input())
+        for view in (self.chat, self.group_chat):
+            view.closed.connect(self._show_empty_state)
         hint = self.sidebar.announce_hint
         hint.announce_button.clicked.connect(self._announce)
         hint.dismiss_button.clicked.connect(self._dismiss_announce_hint)
         self.sidebar.set_quarantined(app.messaging.quarantined_count())
         self.refresh_conversations()
 
+    @property
+    def view(self) -> ConversationView:
+        """The kind of conversation that is open, or was open last."""
+        return self.chat if self.views.currentWidget() is self.chat else self.group_chat
+
     def open_conversation(self, address: str) -> None:
+        view = self.chat if group_id_of(address) is None else self.group_chat
+        if view is not self.view:
+            self.view.leave()
+            self.views.setCurrentWidget(view)
         self.stack.setCurrentIndex(1)
-        self.chat.open(address)
-        if self.chat.address is not None:
+        view.open(address)
+        if view.address is not None:
             self.sidebar.conversations.select(address)
 
     def set_status(self, status: NetworkStatus) -> None:
@@ -262,7 +290,7 @@ class Workspace(QSplitter):
         self.sidebar.profile_name.setText(self._app.profile.display_name)
         self.sidebar.conversations.set_conversations(self._app.messaging.conversations())
         self.sidebar.update_empty_state()
-        self.chat.refresh_contact()
+        self.view.refresh()
 
     def _show_empty_state(self) -> None:
         self.sidebar.conversations.select(None)
@@ -333,11 +361,11 @@ class MainWindow(QMainWindow):
         self.workspace = Workspace(self._app, self._appearance)
         sidebar = self.workspace.sidebar
         sidebar.new_contact_requested.connect(self.add_contact)
+        sidebar.new_group_requested.connect(self.add_group)
         sidebar.settings_requested.connect(self.open_settings)
         self.workspace.set_status(self._app.network_status)
         self.setCentralWidget(self.workspace)
         for keys, action in (
-            (QKeySequence.StandardKey.New, self.add_contact),
             (QKeySequence.StandardKey.Find, self._focus_search),
             (QKeySequence("Ctrl+,"), self.open_settings),
         ):
@@ -349,6 +377,15 @@ class MainWindow(QMainWindow):
         assert self.workspace is not None
         dialog = ContactDialog(self, self._app.contacts.add)
         dialog.saved.connect(self._on_contact_added)
+        dialog.open()
+
+    @Slot()
+    def add_group(self) -> None:
+        groups = self._app.groups
+        dialog = GroupDialog(
+            self, self._app.contacts.accepted(), groups.free_places(), groups.create
+        )
+        dialog.saved.connect(self._on_group_created)
         dialog.open()
 
     @Slot()
@@ -373,7 +410,7 @@ class MainWindow(QMainWindow):
             and self.isActiveWindow()
             and self.workspace is not None
         ):
-            self.workspace.chat.window_activated()
+            self.workspace.view.window_activated()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         # The application stops the services after the event loop has ended.
@@ -387,11 +424,14 @@ class MainWindow(QMainWindow):
             return
         match event:
             case MessageAdded(message):
-                workspace.chat.message_added(message)
+                workspace.view.message_added(message)
                 if not message.is_outgoing and not self.isActiveWindow():
                     QApplication.alert(self)
             case MessageUpdated(message):
-                workspace.chat.message_updated(message)
+                workspace.view.message_updated(message)
+            case GroupChanged(group_id):
+                workspace.group_chat.group_changed(group_id)
+                self._notice_invitation(group_id)
             case ConversationsChanged():
                 # Restarting the timer would delay the update as long as events keep arriving.
                 if not self._refresh.isActive():
@@ -410,6 +450,12 @@ class MainWindow(QMainWindow):
                 if self.settings_dialog is not None:
                     self.settings_dialog.network.show_last_announcement()
 
+    def _notice_invitation(self, group_id: str) -> None:
+        group = self._app.groups.get(group_id)
+        is_invitation = group is not None and group.state is GroupState.INVITED
+        if is_invitation and not self.isActiveWindow():
+            QApplication.alert(self)
+
     @Slot()
     def _refresh_workspace(self) -> None:
         if self.workspace is not None:
@@ -421,12 +467,17 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _on_contact_added(self, address: str) -> None:
+        """Open the conversation of a new contact or group."""
         assert self.workspace is not None
         self.workspace.sidebar.search.clear()
         self.workspace.refresh_conversations()
         self.workspace.open_conversation(address)
         # After the dialog has closed and given the focus back.
-        QTimer.singleShot(0, self.workspace.chat.focus_input)
+        QTimer.singleShot(0, self.workspace.view.focus_input)
+
+    @Slot(object)
+    def _on_group_created(self, group: Group) -> None:
+        self._on_contact_added(group.conversation)
 
     @Slot()
     def _on_settings_closed(self) -> None:

@@ -4,6 +4,7 @@ from PySide6.QtCore import QModelIndex, QPersistentModelIndex, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QPainter
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
+from hermit.ui import icons
 from hermit.ui.theme import COLORS, sans
 
 DETAIL_ROLE = Qt.ItemDataRole.UserRole + 20
@@ -14,7 +15,10 @@ _MARGIN, _ICON = 10, 16
 
 
 class TwoLineDelegate(QStyledItemDelegate):
-    """Paints plain text. Entries without a second line are one line high."""
+    """Paints plain text. Entries without a second line are one line high.
+
+    An entry with a check state gets a check box. The view decides what changes it.
+    """
 
     def sizeHint(
         self, option: QStyleOptionViewItem, index: QModelIndex | QPersistentModelIndex
@@ -36,6 +40,11 @@ class TwoLineDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(COLORS.pressed if selected else COLORS.hover))
             painter.drawRoundedRect(area.adjusted(2, 1, -2, -1), 5, 5)
         text = area.adjusted(_MARGIN, 0, -_MARGIN, 0)
+        checked = index.data(Qt.ItemDataRole.CheckStateRole)
+        if checked is not None:
+            box = QRect(text.left(), area.center().y() - _ICON // 2, _ICON, _ICON)
+            self._draw_check_box(painter, box, Qt.CheckState(checked) is Qt.CheckState.Checked)
+            text.setLeft(text.left() + _ICON + _MARGIN)
         icon = index.data(Qt.ItemDataRole.DecorationRole)
         if isinstance(icon, QIcon):
             icon.paint(painter, QRect(text.left(), area.center().y() - _ICON // 2, _ICON, _ICON))
@@ -47,6 +56,18 @@ class TwoLineDelegate(QStyledItemDelegate):
             below = text.adjusted(0, area.height() // 2, 0, -5)
             self._draw(painter, below, detail, COLORS.text_secondary, 12)
         painter.restore()
+
+    def editorEvent(self, *_: object) -> bool:
+        """Qt would look for the check box where the style of Windows draws it."""
+        return False
+
+    @staticmethod
+    def _draw_check_box(painter: QPainter, box: QRect, checked: bool) -> None:
+        painter.setPen(QColor(COLORS.accent if checked else COLORS.accent_muted))
+        painter.setBrush(QColor(COLORS.accent if checked else COLORS.surface))
+        painter.drawRoundedRect(box.adjusted(0, 0, -1, -1), 4, 4)
+        if checked:
+            icons.icon("check", _ICON, COLORS.text_on_accent).paint(painter, box)
 
     @staticmethod
     def _draw(painter: QPainter, area: QRect, text: str, color: str, size: int) -> None:

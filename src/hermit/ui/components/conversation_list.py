@@ -22,8 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from hermit.models.contact import ContactState
+from hermit.models.group import GroupState
 from hermit.models.message import Conversation, Direction
-from hermit.ui import strings
+from hermit.ui import icons, strings
 from hermit.ui.components.widgets import draw_avatar
 from hermit.ui.formatting import list_time
 from hermit.ui.theme import COLORS, sans
@@ -43,7 +44,18 @@ def preview_of(conversation: Conversation) -> str:
     if conversation.last_message is None:
         return ""
     text = " ".join(conversation.last_message[:_PREVIEW_CHARS].split())
-    return strings.YOU + text if conversation.last_direction is Direction.OUTGOING else text
+    if conversation.last_direction is Direction.OUTGOING:
+        return strings.YOU + text
+    return f"{conversation.last_sender}: {text}" if conversation.last_sender else text
+
+
+def tag_of(conversation: Conversation) -> str:
+    """A word in front of the preview if this is not an ordinary conversation."""
+    if conversation.contact_state is ContactState.REQUEST:
+        return strings.REQUEST_TAG
+    if conversation.group_state is not None:
+        return strings.GROUP_TAGS.get(conversation.group_state, "")
+    return ""
 
 
 class ConversationModel(QAbstractListModel):
@@ -66,7 +78,10 @@ class ConversationModel(QAbstractListModel):
             return title_of(conversation)
         if role == Qt.ItemDataRole.AccessibleTextRole:
             unread = f", {conversation.unread_count} unread" if conversation.unread_count else ""
-            return f"{title_of(conversation)}{unread}. {preview_of(conversation)}"
+            if conversation.group_state is GroupState.ACTIVE:
+                unread += f", {strings.members(conversation.member_count or 1)}"
+            tag = f" {tag_of(conversation)}." if tag_of(conversation) else ""
+            return f"{title_of(conversation)}{unread}.{tag} {preview_of(conversation)}"
         return None
 
     def set_conversations(self, conversations: Sequence[Conversation]) -> None:
@@ -122,7 +137,12 @@ class ConversationDelegate(QStyledItemDelegate):
 
         area = card.toRect().adjusted(10, 0, -10, 0)
         top = area.top() + (area.height() - _AVATAR) // 2
-        draw_avatar(painter, QRectF(area.left(), top, _AVATAR, _AVATAR), title_of(conversation))
+        draw_avatar(
+            painter,
+            QRectF(area.left(), top, _AVATAR, _AVATAR),
+            title_of(conversation),
+            is_group=conversation.group_state is not None,
+        )
         left = area.left() + _AVATAR + 10
         first = QRect(left, area.top() + 11, area.right() - left, 19)
         second = QRect(left, area.top() + 31, area.right() - left, 18)
@@ -137,18 +157,22 @@ class ConversationDelegate(QStyledItemDelegate):
                 right=True,
             )
             first.setRight(first.right() - time_width - 8)
+        if conversation.group_state is GroupState.ACTIVE:
+            first.setRight(first.right() - self._draw_members(painter, first, conversation) - 6)
         weight = QFont.Weight.DemiBold if conversation.unread_count else QFont.Weight.Medium
         self._draw(painter, first, title_of(conversation), sans(14, weight), COLORS.text)
 
         if conversation.unread_count:
             second.setRight(second.right() - self._draw_badge(painter, second, conversation) - 8)
-        if conversation.contact_state is ContactState.REQUEST:
+        tag = tag_of(conversation)
+        if tag:
+            waits = conversation.group_state in (None, GroupState.INVITED, GroupState.JOINING)
             width = self._draw(
                 painter,
                 second,
-                strings.REQUEST_TAG,
+                tag,
                 sans(12, QFont.Weight.DemiBold),
-                COLORS.connecting,
+                COLORS.connecting if waits else COLORS.text_muted,
             )
             second.setLeft(second.left() + width + 6)
         self._draw(painter, second, preview_of(conversation), sans(12), COLORS.text_secondary)
@@ -168,6 +192,15 @@ class ConversationDelegate(QStyledItemDelegate):
         )
         painter.drawText(rect, alignment | Qt.TextFlag.TextSingleLine, text)
         return metrics.horizontalAdvance(text)
+
+    def _draw_members(self, painter: QPainter, rect: QRect, conversation: Conversation) -> int:
+        """The number of members at the right end of the first line."""
+        count = str(conversation.member_count)
+        tint = COLORS.text_muted
+        width = self._draw(painter, rect, count, sans(11), tint, right=True)
+        icon = QRect(rect.right() - width - 15, rect.center().y() - 6, 13, 13)
+        icons.icon("users", 13, tint).paint(painter, icon)
+        return width + 16
 
     @staticmethod
     def _draw_badge(painter: QPainter, rect: QRect, conversation: Conversation) -> int:

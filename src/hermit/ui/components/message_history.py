@@ -1,7 +1,7 @@
 """Scrollable message history."""
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QFocusEvent, QResizeEvent, QShowEvent, QTextOption, QWheelEvent
@@ -22,7 +22,8 @@ from hermit.ui import icons, strings
 from hermit.ui.components.widgets import label, push_button, set_tooltip
 from hermit.ui.formatting import clock, day, same_day
 from hermit.ui.message_status import status_of
-from hermit.ui.theme import MESSAGE_FONT_PX, sans
+from hermit.ui.theme import MESSAGE_FONT_PX, SENDER_TINTS, sans
+from hermit.utils.validation import short_address
 
 _MAX_TEXT_WIDTH = 560
 _BUBBLE_PADDING = 12
@@ -78,12 +79,15 @@ class MessageText(QTextEdit):
 
 class MessageBubble(QFrame):
     retry_requested = Signal(object)
+    info_requested = Signal(object)
 
-    def __init__(self, message: Message) -> None:
+    def __init__(self, message: Message, sender: str = "") -> None:
+        """``sender`` is the name above a group message."""
         super().__init__()
         self.setObjectName("bubble")
         self.setProperty("direction", message.direction.value)
         self.message = message
+        self.sender = QLabel(objectName="sender", textFormat=Qt.TextFormat.PlainText)
         self.text = MessageText(message.content)
         self.receipts_unavailable = False
         self.status_icon = QLabel()
@@ -95,6 +99,9 @@ class MessageBubble(QFrame):
         self.retry = push_button(strings.RETRY, "link")
         self.retry.setCursor(Qt.CursorShape.PointingHandCursor)
         self.retry.clicked.connect(lambda: self.retry_requested.emit(self.message))
+        self.info = push_button(strings.INFO, "link")
+        self.info.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.info.clicked.connect(lambda: self.info_requested.emit(self.message))
 
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 0, 0, 0)
@@ -106,20 +113,31 @@ class MessageBubble(QFrame):
         details.addWidget(self.status_icon)
         details.addWidget(self.meta)
         footer.addLayout(details)
+        footer.addWidget(self.info)
         footer.addWidget(self.retry)
         if not message.is_outgoing:
             footer.addStretch()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(_BUBBLE_PADDING, 8, _BUBBLE_PADDING, 7)
         layout.setSpacing(4)
+        layout.addWidget(self.sender)
         layout.addWidget(self.text)
         layout.addWidget(self.problem)
         layout.addLayout(footer)
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         # Only now that it has a parent. Qt shows a widget without one as a separate window.
         self.text.setVisible(bool(message.content))
+        self.info.setVisible(message.progress is not None)
         self._maximum = _MAX_TEXT_WIDTH
-        self.update_message(message)
+        self.set_sender(sender)
+
+    def set_sender(self, name: str) -> None:
+        self._sender_name = name
+        self.sender.setVisible(bool(name))
+        if name and self.message.sender_address:
+            number = int(self.message.sender_address[:8], 16)
+            self.sender.setStyleSheet(f"color: {SENDER_TINTS[number % len(SENDER_TINTS)]};")
+        self.update_message(self.message)
 
     def update_message(self, message: Message) -> None:
         self.message = message
@@ -139,13 +157,19 @@ class MessageBubble(QFrame):
         self.problem.setVisible(bool(message.error_message))
         delivery = message.delivery_status
         self.retry.setVisible(delivery is not None and delivery.can_retry)
-        author = "You" if message.is_outgoing else "Received"
+        author = "You" if message.is_outgoing else self._sender_name or "Received"
         self.setAccessibleName(f"{author}, {self.meta.text()}: {message.content}")
         self.fit(self._maximum)
 
     def fit(self, maximum: int) -> None:
         self._maximum = maximum
         self.text.fit(maximum)
+        if self._sender_name:
+            self.sender.ensurePolished()
+            metrics = self.sender.fontMetrics()
+            shown = metrics.elidedText(self._sender_name, Qt.TextElideMode.ElideRight, maximum)
+            self.sender.setText(shown)
+            self.sender.setFixedWidth(metrics.horizontalAdvance(shown) + 2)
         if self.problem.text():
             self.problem.ensurePolished()
             natural = self.problem.fontMetrics().horizontalAdvance(self.problem.text()) + 4
@@ -161,6 +185,8 @@ class MessageHistory(QScrollArea):
     """
 
     retry_requested = Signal(object)
+    #: The user wants to see the recipients of a group message.
+    info_requested = Signal(object)
     earlier_requested = Signal()
     reached_end = Signal()
     #: The content has stopped moving. Now :meth:`visible_messages` can be used.
@@ -180,6 +206,7 @@ class MessageHistory(QScrollArea):
         self._follow = True
         self._distance_from_end: int | None = None
         self._receipts_unavailable = False
+        self._names: Mapping[str, str] = {}
         self._settle = QTimer(self, singleShot=True, interval=_SETTLE_MS)
         self._settle.timeout.connect(self.settled)
 
@@ -248,6 +275,17 @@ class MessageHistory(QScrollArea):
                 bubble.receipts_unavailable = unavailable
                 bubble.update_message(bubble.message)
 
+    def set_names(self, names: Mapping[str, str]) -> None:
+        """Names of the authors in a group, by address."""
+        if names != self._names:
+            self._names = names
+            for bubble in self._bubbles.values():
+                if bubble.message.sender_address is not None:
+                    bubble.set_sender(self._name_of(bubble.message.sender_address))
+
+    def _name_of(self, address: str | None) -> str:
+        return self._names.get(address) or short_address(address) if address else ""
+
     def show_messages(self, messages: Sequence[Message], *, has_earlier: bool) -> None:
         """Replace everything and go to the end."""
         self._rebuild(messages, has_earlier)
@@ -310,12 +348,13 @@ class MessageHistory(QScrollArea):
             separator = label(day(message.local_time), "day")
             separator.setContentsMargins(0, 8, 0, 4)
             self._layout.addWidget(separator, 0, Qt.AlignmentFlag.AlignHCenter)
-        bubble = MessageBubble(message)
+        bubble = MessageBubble(message, self._name_of(message.sender_address))
         if self._receipts_unavailable:
             bubble.receipts_unavailable = True
             bubble.update_message(message)
         bubble.fit(self._maximum_text_width())
         bubble.retry_requested.connect(self.retry_requested)
+        bubble.info_requested.connect(self.info_requested)
         side = Qt.AlignmentFlag.AlignRight if message.is_outgoing else Qt.AlignmentFlag.AlignLeft
         self._layout.addWidget(bubble, 0, side)
         self._messages.append(message)

@@ -114,7 +114,7 @@ class Conversation:
     unread_count: int
     group_state: GroupState | None = None
     member_count: int | None = None
-    #: Author of the last message in a group.
+    #: Name of the author of the last message in a group.
     last_sender: str | None = None
 
 

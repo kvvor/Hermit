@@ -52,6 +52,9 @@ class Colors:
 
 COLORS = Colors()
 
+#: Names of the members of a group. Similar in brightness, so that nobody stands out.
+SENDER_TINTS = ("#86D9A8", "#C4A66A", "#8FB8D9", "#CF9F8A", "#B7A3D6", "#9CC7B8")
+
 
 @dataclass(frozen=True, slots=True)
 class SplashColors:

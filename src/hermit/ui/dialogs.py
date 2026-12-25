@@ -33,7 +33,8 @@ class BaseDialog(QDialog):
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(24, 20, 24, 20)
         self.body.setSpacing(6)
-        self.body.addWidget(label(title, "title", wrap=True))
+        self.heading = label(title, "title", wrap=True)
+        self.body.addWidget(self.heading)
         self.body.addSpacing(10)
 
     def add_buttons(self, confirm: QPushButton, *others: QPushButton) -> None:

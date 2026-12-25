@@ -142,7 +142,7 @@ class GroupService:
         return not self._outbox.is_waiting(member.address, _topic(member.group_id))
 
     def names(self, group_id: str) -> dict[str, str]:
-        """Names of all present and former members by address.
+        """Names of the owner and of all present and former members by address.
 
         The user's own name for a contact is used if there is one. Everybody can choose any name
         for themselves, so other names come with a part of the address.
@@ -156,6 +156,11 @@ class GroupService:
                 names[member.address] = member.display_name
             else:
                 names[member.address] = f"{member.display_name} ({short_address(member.address)})"
+        group = self._groups.get(group_id)
+        if group is not None and group.owner_address not in names:  # An invitation.
+            address = group.owner_address
+            contact = self._contacts.get(address) if self._contacts.is_accepted(address) else None
+            names[address] = contact.display_name if contact else short_address(address)
         return names
 
     def shares_group_with(self, address: str) -> bool:

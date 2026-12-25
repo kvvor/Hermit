@@ -112,7 +112,7 @@ def test_main_window_opens_with_an_empty_state(window):
 
 
 def test_adding_a_contact_opens_the_chat(window, app, qtbot):
-    qtbot.mouseClick(window.workspace.sidebar.new_contact, LEFT)
+    window.workspace.sidebar.new_contact.trigger()
     form = dialog(window, ContactDialog)
     assert not form.confirm_button.isEnabled()
     qtbot.keyClicks(form.name_input, "Alice")
@@ -274,7 +274,7 @@ def test_everything_can_be_reached_with_the_tab_key(window, app, qtbot):
     sidebar = window.workspace.sidebar
     sidebar.search.setFocus()
     order = [
-        sidebar.search, sidebar.new_contact, sidebar.conversations, sidebar.settings_button,
+        sidebar.search, sidebar.new_conversation, sidebar.conversations, sidebar.settings_button,
         chat.copy_button, chat.edit_button, chat.block_button, chat.delete_button, chat.history,
         chat.composer.edit, chat.composer.send, sidebar.search,
     ]  # fmt: skip

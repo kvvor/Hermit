@@ -2,7 +2,8 @@
 
 from hermit.config.settings import MessagePolicy
 from hermit.core.endpoint_check import EndpointResult
-from hermit.models.message import DeliveryStatus
+from hermit.models.group import Group, GroupState, MemberState
+from hermit.models.message import DeliveryStatus, GroupProgress
 from hermit.models.network import Membership, NetworkState, NetworkStatus, TcpState
 from hermit.models.network_profile import (
     ConnectionType,
@@ -13,6 +14,7 @@ from hermit.models.network_profile import (
 
 # General
 CANCEL = "Cancel"
+DONE = "Done"
 COPY_ADDRESS = "Copy address"
 COPIED = "Address copied"
 SAVE = "Save"
@@ -31,16 +33,25 @@ CONTINUE = "Continue"
 
 # Sidebar
 SEARCH = "Search"
+NEW_CONVERSATION = "New conversation"
 NEW_CONTACT = "New contact"
+NEW_GROUP = "New group"
 SETTINGS = "Settings"
 YOU = "You: "
 NO_CONVERSATIONS = "No contacts yet"
 NO_SEARCH_RESULTS = "Nothing found"
 REQUEST_TAG = "Request"
+GROUP_TAGS = {
+    GroupState.INVITED: "Invitation",
+    GroupState.JOINING: "Joining",
+    GroupState.LEFT: "Left",
+    GroupState.REMOVED: "Removed",
+    GroupState.CLOSED: "Closed",
+}
 CONVERSATION_LIST = "Conversations"
 
 # Chat
-EMPTY_STATE = "Select a conversation or add a contact."
+EMPTY_STATE = "Select a conversation, add a contact or create a group."
 TYPE_MESSAGE = "Type a message…"
 SEND = "Send message (Enter)"
 RETRY = "Retry"
@@ -113,6 +124,75 @@ BLOCK_TEXT = (
     "Everything from this address is discarded, and the conversation is hidden. The other side "
     "is not told. The messages come back if you unblock the address in the privacy settings."
 )
+
+# Groups
+CREATE_GROUP = "Create group"
+GROUP = "Group"
+GROUP_NAME = "Group name"
+GROUP_NAME_HINT = "For example: Friends"
+GROUP_INFO = "Members and group settings"
+GROUP_IS_FULL = "The group has the maximum number of members and invitations."
+CONTACTS = "Contacts"
+SEARCH_CONTACTS = "Search contacts"
+NOBODY_TO_INVITE = "There is no contact that you can invite. Add a contact first."
+INVITATION_NOTE = (
+    "Everybody you select gets an invitation, and nobody is added without accepting it. All "
+    "members can see the names and addresses of all members."
+)
+MEMBERS = "Members"
+MEMBERS_COUNT = "Members ({count})"
+MEMBER = "Member"
+OWNER = "Owner"
+THIS_IS_YOU = "{name} (you)"
+INVITATIONS = "Invitations"
+INVITE = "Invite"
+INVITE_CONTACTS = "Invite contacts"
+SEND_INVITATIONS = "Send invitations"
+INVITATION_NOT_DELIVERED = "Invitation not delivered yet"
+INVITATION_STATES = {
+    MemberState.INVITED: "Invitation delivered, no answer yet",
+    MemberState.DECLINED: "Declined the invitation",
+    MemberState.EXPIRED: "Could not be reached for 30 days",
+    MemberState.UNSUPPORTED: "Does not support groups, or does not accept your invitations",
+}
+INVITED_YOU = "{name} invited you to {group}"
+JOINING_REVEALS = (
+    "If you accept, all present and future members of this group see your name and your "
+    "messaging address, and they can send you messages in the group. You will also see theirs. "
+    "You can leave at any time, but nobody forgets your address then."
+)
+DECLINE = "Decline"
+RENAME = "Rename"
+RENAME_GROUP = "Rename group"
+REMOVE_MEMBER_TITLE = "Remove {name} from this group?"
+REMOVE_MEMBER_TEXT = (
+    "Every member stops sending to them as soon as their Hermit has received this change. "
+    "Members who are offline now will learn it later. Messages that were already delivered "
+    "cannot be taken back."
+)
+LEAVE_GROUP = "Leave group"
+LEAVE_GROUP_TITLE = "Leave {name}?"
+LEAVE_GROUP_TEXT = (
+    "You get no more messages of this group, and the members are told. The messages on this "
+    "computer stay. To come back, you need a new invitation."
+)
+CLOSE_GROUP = "Close group"
+CLOSE_GROUP_TITLE = "Close {name} for everybody?"
+CLOSE_GROUP_TEXT = (
+    "Nobody can write in this group any more, and it cannot be opened again. The messages stay "
+    "on the computers of the members."
+)
+INFO = "Info"
+MESSAGE_INFO = "Message info"
+MESSAGE_SUMMARY = "Written: {time}\n{progress}"
+RECIPIENTS = "Recipients"
+RETRY_FAILED = "Retry"
+MISSING_RECEIPT_NOTE = (
+    "A missing read receipt does not mean that a message was not read. Every member decides "
+    "whether receipts are sent."
+)
+GROUP_PROGRESS_TOOLTIP = "Confirmed deliveries and read receipts of all recipients. {hint}"
+GROUP_PROGRESS_HINT = "Select Info to see every recipient."
 
 # Settings
 SECTION_PROFILE = "Profile"
@@ -503,6 +583,35 @@ def connection_details(profile: NetworkProfile) -> str:
     else:
         lines.append(f"Connection type: {LAN_NETWORK}")
     return "\n".join([*lines, "Password: sent separately"])
+
+
+def selected_text(count: int, limit: int) -> str:
+    if count > limit:
+        return f"{count} selected. Only {limit} can be invited."
+    return f"{count} of up to {limit} selected"
+
+
+def progress_text(progress: GroupProgress) -> str:
+    text = f"Delivered {progress.delivered}/{progress.total}"
+    return f"{text} · Read {progress.read}/{progress.total}" if progress.read else text
+
+
+def group_summary(group: Group, names: dict[str, str], *, is_owner: bool) -> str:
+    """The line below the name of a group."""
+    owner = names[group.owner_address]
+    match group.state:
+        case GroupState.INVITED:
+            return "Invitation"
+        case GroupState.JOINING:
+            return f"Waiting for {owner}"
+        case GroupState.LEFT:
+            return "You have left this group"
+        case GroupState.REMOVED:
+            return "You are no longer a member"
+        case GroupState.CLOSED:
+            return "Closed"
+    role = "You are the owner" if is_owner else f"Owner: {owner}"
+    return f"{members(group.member_count)} · {role}"
 
 
 def lan_peers(count: int) -> str:

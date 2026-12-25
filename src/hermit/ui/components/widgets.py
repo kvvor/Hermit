@@ -118,13 +118,15 @@ class CopyAddressButton(QPushButton):
         self.setIcon(icons.icon("copy"))
 
 
-def draw_avatar(painter: QPainter, rect: QRectF, name: str) -> None:
-    """Draw a circle with initials. Pictures are never loaded from the network."""
+def draw_avatar(painter: QPainter, rect: QRectF, name: str, *, is_group: bool = False) -> None:
+    """Draw initials in a circle, or in a square for a group. Pictures are never loaded."""
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     painter.setPen(QPen(QColor(COLORS.accent_secondary), 1))
     painter.setBrush(QColor(COLORS.surface_elevated))
-    painter.drawEllipse(rect.adjusted(0.5, 0.5, -0.5, -0.5))
+    shape = rect.adjusted(0.5, 0.5, -0.5, -0.5)
+    radius = shape.height() * (0.28 if is_group else 0.5)
+    painter.drawRoundedRect(shape, radius, radius)
     painter.setPen(QColor(COLORS.accent_bright))
     painter.setFont(sans(round(rect.height() * 0.36), QFont.Weight.DemiBold))
     painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, initials(name))
@@ -132,10 +134,11 @@ def draw_avatar(painter: QPainter, rect: QRectF, name: str) -> None:
 
 
 class Avatar(QWidget):
-    def __init__(self, size: int) -> None:
+    def __init__(self, size: int, *, is_group: bool = False) -> None:
         super().__init__()
         self.setFixedSize(size, size)
         self._name = ""
+        self._is_group = is_group
 
     def set_name(self, name: str) -> None:
         self._name = name
@@ -143,7 +146,7 @@ class Avatar(QWidget):
 
     def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
-        draw_avatar(painter, QRectF(self.rect()), self._name)
+        draw_avatar(painter, QRectF(self.rect()), self._name, is_group=self._is_group)
         painter.end()
 
 

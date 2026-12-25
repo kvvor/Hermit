@@ -7,12 +7,12 @@ import pytest
 pytestmark = pytest.mark.network
 
 
-def start_all(private, *names):
+def start_all(private, *names, window=None):
     """The first one hosts the network. Nobody announces an address."""
     private.host(names[0])
     for name in names[1:]:
         private.join(name)
-    agents = [private.start(name) for name in names]
+    agents = [private.start(name, *(["--window"] if name == window else [])) for name in names]
     for agent in agents[1:]:
         agent.wait_status(membership="verified")
     for agent in agents:
@@ -135,3 +135,26 @@ def test_member_who_is_offline_gets_the_message_later(private):
     wait_group(bob, group_id, name="Old friends")
     send(charlie, group_id, "I am back")
     wait_group(charlie, group_id, name="Old friends")
+
+
+def test_receipts_are_counted_for_every_member(private):
+    """Bob has a real window and allows receipts. Charlie does not."""
+    alice, bob, charlie = start_all(private, "a", "b", "c", window="b")
+    group_id = create_group(alice, bob, charlie)
+    bob.call("update_settings", send_read_receipts=True)
+    message_id = send(alice, group_id, "who reads this?")
+    wait_progress(alice, message_id, delivered=2)
+    time.sleep(4)
+    assert latest(alice, group_id)["progress"]["read"] == 0  # Bob has not opened the group.
+
+    bob.call("window.workspace.open_conversation", f"group:{group_id}")
+    message = wait_progress(alice, message_id, read=1)
+    assert message["read_at"] is None
+    read = {
+        entry["address"]: entry["read_at"] is not None
+        for entry in alice.call("group_messages.recipients", message_id)
+    }
+    assert read == {bob.address: True, charlie.address: False}
+    # Charlie does not learn what Bob has read.
+    charlie.close()
+    assert "receipt confirmed" not in charlie.log()

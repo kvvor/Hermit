@@ -348,7 +348,8 @@ class MessageRepository:
                 UNION SELECT DISTINCT peer_address FROM messages
             )
             SELECT p.address, COALESCE(g.name, c.display_name) AS name, c.contact_state,
-                   g.state AS group_state, g.member_count, m.sender_address,
+                   g.state AS group_state, g.member_count,
+                   COALESCE(sc.display_name, sm.display_name) AS last_sender,
                    m.content, m.direction, m.error_message,
                    COALESCE(m.received_at, m.created_at, g.created_at) AS last_time,
                    (SELECT COUNT(*) FROM messages u
@@ -359,6 +360,9 @@ class MessageRepository:
             LEFT JOIN messages m ON m.id = (
                 SELECT id FROM messages WHERE peer_address = p.address
                 ORDER BY {_LOCAL_TIME} DESC, id DESC LIMIT 1)
+            LEFT JOIN contacts sc
+                ON sc.lxmf_address = m.sender_address AND sc.contact_state = 'accepted'
+            LEFT JOIN group_members sm ON sm.group_id = g.id AND sm.address = m.sender_address
             WHERE p.address NOT IN (SELECT address FROM blocked_users)
             ORDER BY last_time IS NULL, last_time DESC, name COLLATE NOCASE
             """,  # noqa: S608 - only a local constant is interpolated
@@ -375,7 +379,7 @@ class MessageRepository:
                 unread_count=row["unread"],
                 group_state=GroupState(row["group_state"]) if row["group_state"] else None,
                 member_count=row["member_count"],
-                last_sender=row["sender_address"],
+                last_sender=row["last_sender"],
             )
             for row in rows
         ]
