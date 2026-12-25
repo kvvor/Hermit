@@ -15,8 +15,6 @@ from hermit.storage.migrations import migrate
 log = logging.getLogger(__name__)
 
 _BUSY_TIMEOUT_SECONDS = 5.0
-#: How long the copy from before a conversion is kept.
-BACKUP_SECONDS = 30 * 24 * 60 * 60
 
 
 class Database:
@@ -146,20 +144,6 @@ class Database:
                     "The local message database is locked by another program. Try again."
                 ) from exc
             raise StorageError("The local message database could not be used.") from exc
-
-
-def remove_old_backups(path: Path, now: float) -> None:
-    """Delete copies from before a conversion that nobody has needed for a long time.
-
-    They contain messages. Otherwise a message that the user deletes would stay there for ever.
-    """
-    for copy in path.parent.glob(f"{path.name}.v*.bak"):
-        try:
-            if now - copy.stat().st_mtime > BACKUP_SECONDS:
-                copy.unlink()
-                log.info("An old copy of the database was deleted")
-        except OSError as exc:
-            log.warning("An old copy of the database could not be deleted: %s", exc)
 
 
 def backup_file(path: Path, version: int) -> Path:
