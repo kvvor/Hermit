@@ -10,6 +10,7 @@ Read `docs/ARCHITECTURE.md` first. The rules below protect decisions that are ea
 .venv\Scripts\python.exe -m ruff check .
 .venv\Scripts\python.exe -m ruff format .
 powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1
+powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1   # opens windows for two minutes
 ```
 
 ## Rules
@@ -19,8 +20,16 @@ powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1
   Services and storage never import Qt.
 - **Threads.** Services publish events from any thread. The interface receives them through
   `EventBridge` with a queued connection. Never block the Qt thread.
-- **Truthful states.** `DELIVERED` is only set after a confirmation by LXMF. Green is only
-  shown if another node was observed. Never present a guess as a fact.
+- **Truthful states.** `DELIVERED` is only set after a confirmation by LXMF, `Read` only after a
+  receipt of the recipient. Green is only shown if another node was observed, and for a private network
+  only after its proof. Never present a guess as a fact.
+- **Isolation.** Only `NetworkConfig.for_profile` decides about connections. A private network has exactly
+  one interface, with an access code. Nothing may fall back to another network or profile.
+- **Passwords** of networks are only in `CredentialStore` and in memory. Never write them to a
+  configuration file, a log or a message, and never add a default password.
+- **Events** follow `docs/HERMIT_PROTOCOL.md`. Check the format in `core/protocol.py` and the right
+  of the sender in the service. Send them only to programs that support them.
+- **Migrations.** Never change a published step in `storage/migrations.py`. Add a new one.
 - **Identity.** Never overwrite, regenerate or log an identity.
 - **Remote data is untrusted.** Show it as plain text. Never open links or load anything.
 - **Widgets need a parent before `setVisible(True)`**, or Qt opens them as separate windows. A
@@ -34,4 +43,6 @@ powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1
 - **Colours, sizes and texts** belong in `ui/theme.py`, `dark.qss` and `ui/strings.py`.
 - **Tests** never use the real profile. Mocked tests are not evidence that the network works.
 - Never commit identities, databases, logs or anything from a profile folder.
-- Out of scope for 0.1: groups, files, calls, propagation nodes, plugins, telemetry.
+- **Deleting.** Scripts and Hermit itself never delete user data, copies of a database or old builds without
+  a question. Name the exact path instead.
+- Out of scope for 0.2: files, calls, propagation nodes, plugins, telemetry.

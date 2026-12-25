@@ -1,5 +1,8 @@
 # Networking
 
+This document describes the public network and what all modes have in common. Private networks have
+[their own document](PRIVATE_NETWORKS.md).
+
 ## Addresses
 
 The **LXMF address** (32 hexadecimal characters) is the only thing others need. It is derived from
@@ -73,14 +76,55 @@ Start it with `rnsd`. The firewall of that computer must allow TCP port 4242, an
 router must forward it. In Hermit, open **Settings → Network**, enable the TCP connection, enter
 the public name or IP address and the port, apply, and restart Hermit.
 
-RNS reconnects every five seconds after an interruption. Hermit announces its address again after a
-reconnection, with growing pauses if the connection is unstable.
+For a closed circle of people a [private network](PRIVATE_NETWORKS.md) is simpler: one of them
+hosts it in Hermit, without `rnsd`.
+
+RNS reconnects every five seconds after an interruption. If automatic announcements are on, Hermit then
+announces the address again, with growing pauses if the connection is unstable. If they are off, see
+"Why others may not reach you" in [PRIVACY.md](PRIVACY.md).
+
+## Public nodes
+
+The field **Hostname or IP address** suggests some public nodes. Choosing one also enters its port. You
+can type any other hostname, IPv4 or IPv6 address, and change every port.
+
+| Name | Address | Documented by the operator |
+|---|---|---|
+| RMAP Backbone 1 | rmap.world:4242 | https://rmap.world/services.html |
+| RMAP Backbone 2 | rmap.world:4343 | https://rmap.world/services.html |
+| NEPAMesh | reticulum.nepamesh.com:4242 | https://nepamesh.com/nepamesh-reticulum-primer/ |
+| Chicagoland Reticulum | rns.reticulum.world:6666 | https://reticulum.world/configs.html |
+| ReticulumNet Netherlands | node.reticulumnet.nl:4242 | https://www.reticulumnet.nl/en/ |
+
+The addresses come from the pages of the operators. On 2026-12-24
+rmap.world:4242 accepted a TCP connection. **Nothing else was tested with these nodes.** They are run
+by volunteers, may disappear at any time, and see your IP address. Being in the list is no
+recommendation. The former official test network of Reticulum was shut down and is not included.
+
+Hermit contacts a node only after **Apply settings** and a restart, or when you click **Test
+connection**. Neither opening the list, nor choosing, nor typing causes any connection. The test opens a TCP
+connection and closes it. It cannot tell whether a Reticulum node answers.
+
+| Mode | The field |
+|---|---|
+| Public Network | Visible. Active if the TCP connection is enabled |
+| Private Network | Not shown. A member only sees the address of its own host |
+| Local Only | Not shown, because this mode has no TCP connection |
+
+### Add a node to the list
+
+Edit `src/hermit/resources/network/public_nodes.json` and build again. Every entry needs `id` (unique),
+`name`, `host`, `port`, `interface` (always `TCPClientInterface`), `operator` and `source`, the https
+address of a page on which the operator documents the node. An invalid entry is left out and mentioned in
+the log. If the whole list is damaged, every address can still be typed.
+`tests/unit/test_public_nodes.py` checks the list.
 
 ## Configuration
 
 Hermit writes its own Reticulum configuration to the `reticulum` folder of the profile at every
 start. It never reads or changes `~/.reticulum`. Transport is off, so Hermit does not forward
-traffic of others.
+traffic of others. The only exception is the host of a private network, which forwards between the
+members of this network.
 
 ### Why Hermit does not use a shared instance
 

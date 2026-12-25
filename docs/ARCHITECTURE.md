@@ -6,10 +6,12 @@
   ▼                             │
  application.py ─────────── core/events.py
   │
- core/  ContactService · MessagingService · OutboundWorker · IdentityStore
+ core/  ProfileService · ContactService · MessagingService · GroupService · GroupMessages
+        ReceiptService · EventOutbox · Capabilities · OutboundWorker · IdentityStore
   │                             │
   ▼                             ▼  MessageTransport (protocol)
- storage/  SQLite              network/  LxmfService · NetworkController · rns_compat
+ storage/  SQLite              network/  LxmfService · NetworkController · MembershipCheck
+                                         private_interfaces · CapabilityQuery · rns_compat
                                          │
                                          ▼
                                       RNS / LXMF
@@ -17,6 +19,29 @@
 
 `HermitApplication` creates and connects everything. The desktop application and
 `tools/network_probe.py` use the same class, so the network can be tested without a window.
+`core/services.py` connects everything that needs an identity, and dispatches received events.
+
+## Network profiles
+
+One process uses exactly one profile, because Reticulum can only start once per process.
+
+| Path below the data directory | Content |
+|---|---|
+| `identity`, `database\hermit.db`, `reticulum`, `lxmf` | The original public profile, at the same place as in version 0.1 |
+| `profiles\<id>\…` | The same four things for every other profile. The id is random |
+| `database\profiles.db` | List of profiles, encrypted network passwords, shared preferences |
+| `logs`, `profile.lock` | Once for all profiles |
+
+`ProfileService` creates all files of a profile before it appears in the list, so there are no half
+profiles. If the data of a selected profile are missing, Hermit stops with an error and does not open
+another one. Switching closes the profile, releases the lock, and starts a new process
+(`restart.py`).
+
+`NetworkConfig.for_profile` is the only place that decides which connections a profile may use. The
+configuration of a private network never contains anything from the public settings. Its only
+interface is added by `network/private_interfaces.py` after the start, together with the
+access code, so the password is not written to a file. The listener refuses connections until
+the code is set. `network/membership.py` proves that the other side has the same access data.
 
 ## Threads
 
@@ -26,7 +51,9 @@
 | `hermit-startup` | Loads the libraries, opens the profile and starts the services, then ends |
 | `hermit-network` | Starts Reticulum and LXMF, polls the status every second, announces, stops |
 | `hermit-outbound` | State machine of outgoing messages |
+| `hermit-events` | Repeats waiting events such as receipts and membership changes |
 | `hermit-address` | One-time proof of work of a new address |
+| `hermit-endpoint` | "Test connection" for a public node, only after a click |
 | RNS and LXMF threads | Call Hermit when a message, proof or announcement arrives |
 
 All of them share one SQLite connection behind a lock. Events are published on the thread on
@@ -35,7 +62,7 @@ connected with a queued connection.
 
 ## Start and shutdown
 
-1. Read the three preferences for the animation, without changing the database
+1. Read the preferences for the animation, without changing the database
    (`config/start_preferences.py`), and show the splash screen.
 2. On the thread `hermit-startup`: create the data directory and take the profile lock. A second
    process stops here. Open the log file and the database, migrate the schema and load the
@@ -95,13 +122,35 @@ the database before the callback returns.
 2. Unknown key: the original bytes are held back in the `quarantine` table and a path is
    requested. As soon as the sender is announced or identifies itself on the link, the
    signature is checked again.
-3. Valid: stored. An unknown sender becomes a message request.
+3. Valid text: the privacy settings decide whether an unknown sender is discarded, becomes a
+   request or becomes a contact.
+4. Valid event of the [Hermit protocol](HERMIT_PROTOCOL.md): `core/protocol.py` checks the
+   format, and the responsible service checks whether the sender is entitled. Events never appear as
+   text.
+
+## Read receipts
+
+`ui/conversation_view.py` decides which messages are really visible. `core/receipts.py` decides
+whether a receipt may be sent, collects several of them, and gives them to the outbox. A received
+receipt only counts for messages that were sent to exactly this sender.
+
+## Groups
+
+`GroupService` maintains memberships, `GroupMessages` texts. A group message is one row in `messages`
+and one row per recipient in `message_recipients`. The outbound worker treats every recipient like
+a separate message with its own states. The row in `messages` only contains the summary. Right before a
+copy is sent, `Outgoing.refusal` checks again that the recipient is still a member. See
+[GROUP_MESSAGING.md](GROUP_MESSAGING.md).
 
 ## Database
 
 `storage/migrations.py` contains the schema as a list of steps. `PRAGMA user_version` stores
 how many were applied. Each step runs in one transaction. A database of a newer version is
 refused. All SQL statements use parameters.
+
+Before existing data are converted, a copy is written to `database\hermit.db.v1.bak`. If the
+conversion fails, everything is rolled back and the error names the copy. Hermit never deletes the
+copy, because it contains the message history. Delete it yourself when you no longer need it.
 
 ## Libraries
 

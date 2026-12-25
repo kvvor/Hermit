@@ -16,7 +16,9 @@ Nothing here is promised, and none of it is part of the current version.
 - Propagation nodes, so that messages reach people who are offline
 - Translations, starting with Russian. All texts are already in `ui/strings.py`
 - Desktop notifications
-- Applying network settings without a manual restart
+- Several networks at the same time, with one process for each
+- Transfer of the ownership of a group
+- An invitation file or QR code for private networks, without the password
 
 ## Later
 

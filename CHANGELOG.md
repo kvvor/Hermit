@@ -1,6 +1,34 @@
 # Changelog
 
-## 0.2.0-alpha.1 — unreleased
+## 0.2.0-alpha.1 — 2026-12-25
+
+### Added
+
+- Private networks, protected with Interface Access Codes of Reticulum: on the local network, or hosted by
+  one member over TCP. Hermit shows a network as connected only after the other side has proved that
+  it has the same access data
+- Network profiles with separate identities, contacts, groups, histories and settings, and a Local Only
+  mode. Hermit restarts to switch between them and never changes the network on its own
+- Groups of up to 32 people without a server, with invitations, removal, leaving, and the
+  delivery state of every recipient
+- Read receipts, off by default, only for messages that were really visible
+- Settings for unknown senders, and blocking of users
+- Automatic announcements can be switched off, and are off in new profiles. "Announce now" sends one
+- Editable list of public nodes with their ports, and a connection test
+- Keyboard shortcut Ctrl+G for a new group
+
+### Changed
+
+- "New contact" is now in the menu "New conversation"
+- Ignored senders of version 0.1 are now blocked users, who can be unblocked in the settings
+- The appearance settings apply to all network profiles
+- The database is converted at the first start. A copy of the old one is kept and never deleted by Hermit.
+  Version 0.1 cannot open the new database
+
+### Fixed
+
+- Outgoing messages use a connection that the other person has already opened, so somebody who is not
+  announced gets answers
 
 ### Removed
 
