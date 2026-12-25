@@ -545,11 +545,9 @@ def test_grain_is_deterministic_cached_and_subtle(qapp):
     assert 0.01 <= sum(values) / len(values) / 255 <= 0.03
 
 
-def test_start_effect_respects_reduced_motion(window, qtbot):
+def test_start_effect_ends_by_itself(window, qtbot):
     surface = window.workspace.empty_state
-    surface.play_effect()
     assert not surface.effect_running
-    window._appearance.update(grain=False, reduce_motion=False)
     surface.play_effect()
     assert surface.effect_running
     qtbot.waitUntil(lambda: not surface.effect_running, timeout=3000)

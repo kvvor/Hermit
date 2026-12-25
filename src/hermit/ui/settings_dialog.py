@@ -202,13 +202,10 @@ class SettingsDialog(QDialog):
 
     def _appearance_page(self) -> QWidget:
         self.grain_checkbox = QCheckBox(strings.GRAIN, checked=self._appearance.grain)
-        self.motion_checkbox = QCheckBox(
-            strings.REDUCE_MOTION, checked=self._appearance.reduce_motion
-        )
         self.animation_checkbox = QCheckBox(
             strings.STARTUP_ANIMATION, checked=self._app.settings.current.startup_animation
         )
-        for checkbox in (self.grain_checkbox, self.animation_checkbox, self.motion_checkbox):
+        for checkbox in (self.grain_checkbox, self.animation_checkbox):
             checkbox.toggled.connect(self._apply_appearance)
         page, layout = _page(strings.SECTION_APPEARANCE)
         layout.addWidget(self.grain_checkbox)
@@ -216,9 +213,6 @@ class SettingsDialog(QDialog):
         layout.addSpacing(12)
         layout.addWidget(self.animation_checkbox)
         layout.addWidget(label(strings.STARTUP_ANIMATION_HINT, "small", wrap=True))
-        layout.addSpacing(12)
-        layout.addWidget(self.motion_checkbox)
-        layout.addWidget(label(strings.REDUCE_MOTION_HINT, "small", wrap=True))
         layout.addStretch(1)
         return page
 
@@ -303,12 +297,10 @@ class SettingsDialog(QDialog):
             self.announce_note.setText(strings.ANNOUNCED)
 
     def _apply_appearance(self) -> None:
-        grain, reduce_motion = self.grain_checkbox.isChecked(), self.motion_checkbox.isChecked()
-        self._appearance.update(grain=grain, reduce_motion=reduce_motion)
+        grain = self.grain_checkbox.isChecked()
+        self._appearance.set_grain(grain)
         self._app.update_settings(
-            grain_enabled=grain,
-            reduce_motion=reduce_motion,
-            startup_animation=self.animation_checkbox.isChecked(),
+            grain_enabled=grain, startup_animation=self.animation_checkbox.isChecked()
         )
 
     def _open_data_directory(self) -> None:

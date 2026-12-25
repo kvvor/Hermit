@@ -82,7 +82,7 @@ class AtmosphereSurface(GrainSurface):
         self._effect.valueChanged.connect(self.update)
 
     def play_effect(self) -> None:
-        if not self._appearance.reduce_motion and self.isVisible():
+        if self.isVisible():
             self._effect.start()
 
     @property

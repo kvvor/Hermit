@@ -1,5 +1,6 @@
 """The start animation: its pictures, its window, and how it works together with the start."""
 
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -8,7 +9,7 @@ from dataclasses import fields
 import pytest
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QCheckBox
 
 from fakes import OfflineApplication
 from hermit import resources
@@ -18,6 +19,7 @@ from hermit.config.start_preferences import StartPreferences, read_start_prefere
 from hermit.core.errors import StorageError
 from hermit.ui.animations import startup_animation as timeline
 from hermit.ui.animations.startup_animation import StartupAnimation
+from hermit.ui.settings_dialog import APPEARANCE
 from hermit.ui.splash_screen import SplashScreen
 from hermit.ui.startup import Startup
 
@@ -183,11 +185,33 @@ def test_start_preferences_are_read_from_a_closed_and_from_an_open_profile(tmp_p
     assert read_start_preferences(paths.database_file) == StartPreferences()
     app = OfflineApplication(paths)
     app.open()
-    app.update_settings(startup_animation=False, reduce_motion=True, grain_enabled=False)
-    expected = StartPreferences(startup_animation=False, reduce_motion=True, grain_enabled=False)
+    app.update_settings(startup_animation=False, grain_enabled=False)
+    expected = StartPreferences(startup_animation=False, grain_enabled=False)
     assert read_start_preferences(paths.database_file) == expected
     app.close()
     assert read_start_preferences(paths.database_file) == expected
+
+
+def test_stored_value_of_the_removed_option_has_no_effect(paths, begin, qtbot):
+    """Hermit 0.1.0 stored reduce_motion, which replaced the animation with a short fade."""
+    with sqlite3.connect(paths.database_file) as raw:
+        raw.execute("INSERT INTO settings (key, value) VALUES ('reduce_motion', '1')")
+    raw.close()
+    preferences = read_start_preferences(paths.database_file)
+    assert preferences == StartPreferences()
+    startup = begin(paths, preferences)
+    qtbot.waitUntil(lambda: startup.splash._timeline.currentTime() > 300, timeout=3000)
+    assert not startup.splash.is_finished
+    with qtbot.waitSignal(startup.completed, timeout=6000):
+        pass
+    assert_started_once(startup)
+
+
+def test_appearance_page_has_exactly_two_options(window):
+    window.open_settings()
+    page = window.settings_dialog.pages.widget(APPEARANCE)
+    texts = [checkbox.text() for checkbox in page.findChildren(QCheckBox)]
+    assert texts == ["Film grain texture", "Show startup Hermit animation"]
 
 
 def test_damaged_database_does_not_stop_the_animation(tmp_path):
@@ -340,8 +364,8 @@ def test_complete_animation_leads_to_the_main_window(paths, begin, qtbot):
 
 def test_first_launch_shows_the_onboarding_and_creates_no_identity(tmp_path, begin, qtbot):
     paths = AppPaths.resolve(tmp_path / "new")
-    startup = begin(paths, StartPreferences(reduce_motion=True))
-    with qtbot.waitSignal(startup.completed, timeout=4000):
+    startup = begin(paths)
+    with qtbot.waitSignal(startup.completed, timeout=6000):
         pass
     assert startup.window.onboarding is not None
     assert startup.applications[0].starts == 0

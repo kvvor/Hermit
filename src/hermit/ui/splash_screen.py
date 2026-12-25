@@ -24,7 +24,7 @@ from hermit.ui.theme import COLORS
 SIZE = QSize(640, 420)
 #: The window itself fades in at the beginning, because a black area should not just pop up.
 _WINDOW_FADE_IN_MS = 160
-#: Used with reduced motion and after skipping, instead of the sequence.
+#: Fade to the complete picture after skipping.
 _SHORT_FADE_MS = 220
 #: After this time without a result the user is told that Hermit is still starting.
 _STATUS_AFTER_MS = 900
@@ -44,7 +44,7 @@ class SplashScreen(QWidget):
     #: The main window is completely visible and this window is gone.
     handed_over = Signal()
 
-    def __init__(self, *, grain: bool = True, reduce_motion: bool = False) -> None:
+    def __init__(self, *, grain: bool = True) -> None:
         super().__init__(None, Qt.WindowType.SplashScreen | Qt.WindowType.FramelessWindowHint)
         self.setWindowTitle(strings.STARTING)
         self.setAccessibleName(strings.STARTING)
@@ -65,7 +65,6 @@ class SplashScreen(QWidget):
         self._short = QVariantAnimation(self, startValue=0.0, endValue=1.0)
         self._short.setDuration(_SHORT_FADE_MS)
         self._short.valueChanged.connect(self.update)
-        self._uses_short_fade = reduce_motion
         self._is_finished = False
         self._handing_over = False
         self._show_status = False
@@ -192,7 +191,7 @@ class SplashScreen(QWidget):
         self._status_timer.start()
         self.still.emit()
         self.finished.emit()
-        if not self._uses_short_fade and self._timeline.currentTime() < timeline.INTRO_MS:
+        if self._timeline.currentTime() < timeline.INTRO_MS:
             self._short.start()  # Skipped. The main window may need some more time.
         self.update()
 
@@ -217,10 +216,7 @@ class SplashScreen(QWidget):
         painter = QPainter(self)
         painter.save()
         painter.scale(1 / picture.ratio, 1 / picture.ratio)  # The picture uses device pixels.
-        if self._uses_short_fade:
-            painter.fillRect(picture.area, QColor(theme.SPLASH.background))
-        else:
-            picture.paint(painter, self._timeline.currentTime())
+        picture.paint(painter, self._timeline.currentTime())
         if self._short.state() != QVariantAnimation.State.Stopped or self._short.currentTime():
             painter.setOpacity(smooth(float(self._short.currentValue())))
             painter.drawPixmap(0, 0, picture.complete_picture())
@@ -233,15 +229,7 @@ class SplashScreen(QWidget):
         painter.end()
         if not self._started:
             self._started = True
-            QTimer.singleShot(0, self._start_time)
-
-    def _start_time(self) -> None:
-        if self._uses_short_fade:
-            self.setWindowOpacity(1.0)
-            self._short.finished.connect(self._finish)
-            self._short.start()
-        else:
-            self._timeline.start()
+            QTimer.singleShot(0, self._timeline.start)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):

@@ -22,7 +22,6 @@ class Settings:
     tcp_host: str = ""
     tcp_port: int = 0
     grain_enabled: bool = True
-    reduce_motion: bool = False
     startup_animation: bool = True
 
 

@@ -65,7 +65,7 @@ def app(new_app):
 @pytest.fixture
 def show(qtbot):
     def show(app: HermitApplication) -> MainWindow:
-        window = MainWindow(app, Appearance(reduce_motion=True))
+        window = MainWindow(app, Appearance())
         qtbot.addWidget(window)
         window.show()
         window.activateWindow()

@@ -18,7 +18,6 @@ class StartPreferences:
     """A part of :class:`hermit.config.settings.Settings` with the same names and defaults."""
 
     startup_animation: bool = True
-    reduce_motion: bool = False
     grain_enabled: bool = True
 
 

@@ -140,9 +140,8 @@ Windows SmartScreen may show a warning on other computers.
 ### Startup animation
 
 The animation takes about 2.5 seconds, while the profile and the network stack are opened in the
-background. Esc, Enter or a click skips it. It can be turned off in **Settings → Appearance**.
-**Reduce motion** replaces it with a short fade. The connection of the two hermits is symbolic and
-says nothing about the network.
+background. Esc, Enter or a click skips it. It can be turned off in **Settings → Appearance**. The
+connection of the two hermits is symbolic and says nothing about the network.
 
 Its layers are made from `logo_Hermit.png`. They are only needed again if the logo changes:
 

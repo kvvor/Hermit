@@ -56,10 +56,7 @@ class Startup(QObject):
 
     def begin(self) -> None:
         if self._preferences.startup_animation:
-            self.splash = SplashScreen(
-                grain=self._preferences.grain_enabled,
-                reduce_motion=self._preferences.reduce_motion,
-            )
+            self.splash = SplashScreen(grain=self._preferences.grain_enabled)
             queued = Qt.ConnectionType.QueuedConnection
             self.splash.still.connect(self._continue, queued)
             self.splash.finished.connect(self._continue, queued)
@@ -136,11 +133,8 @@ class Startup(QObject):
         from hermit.ui.main_window import MainWindow
 
         assert self._app is not None
-        settings = self._app.settings.current
-        self.window = MainWindow(
-            self._app,
-            Appearance(grain=settings.grain_enabled, reduce_motion=settings.reduce_motion),
-        )
+        grain = self._app.settings.current.grain_enabled
+        self.window = MainWindow(self._app, Appearance(grain=grain))
         self.window_created.emit(self.window)
 
     @Slot()

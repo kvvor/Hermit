@@ -114,12 +114,7 @@ LAST_ERROR = "Last connection error"
 NONE = "None"
 GRAIN = "Film grain texture"
 GRAIN_HINT = "A static, fine texture on the background."
-REDUCE_MOTION = "Reduce motion"
-REDUCE_MOTION_HINT = (
-    "Replaces the startup animation with a short fade, and turns off the effect of the start "
-    "screens."
-)
-STARTUP_ANIMATION = "Show startup animation"
+STARTUP_ANIMATION = "Show startup Hermit animation"
 STARTUP_ANIMATION_HINT = (
     "Plays once when Hermit starts. Press Esc or Enter, or click, to skip it. The connection in "
     "the animation is symbolic and does not show the state of the network."

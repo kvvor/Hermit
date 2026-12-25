@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0-alpha.1 — unreleased
+
+### Removed
+
+- The option "Reduce motion". The start animation can still be turned off, and a stored value of
+  the old option is ignored.
+
 ## 0.1.0-alpha.1 — unreleased
 
 First version.
@@ -12,7 +19,7 @@ First version.
 - Automatic discovery on the local network, and an optional TCP endpoint
 - Message history in SQLite with schema migrations
 - Settings for profile, network and appearance
-- Animated start with the Hermit logo, which can be skipped, reduced or turned off
+- Animated start with the Hermit logo, which can be skipped or turned off
 - Command line tool `tools/network_probe.py` for network tests without the interface
 - Windows build with PyInstaller and an automatic test of the result
 
