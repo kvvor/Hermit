@@ -1,6 +1,7 @@
 """Conversion of data of Hermit 0.1.0. Only invented databases are used."""
 
 import sqlite3
+import time
 
 import pytest
 
@@ -13,7 +14,7 @@ from hermit.models.contact import ContactState
 from hermit.models.message import DeliveryStatus
 from hermit.models.network_profile import PUBLIC_PROFILE_ID, NetworkMode
 from hermit.storage import migrations
-from hermit.storage.database import Database, backup_file
+from hermit.storage.database import Database, backup_file, remove_old_backups
 from hermit.storage.repositories import ContactRepository, MessageRepository
 
 
@@ -92,6 +93,16 @@ def test_a_copy_of_the_old_database_is_kept(old_file):
     changed = copy.stat().st_mtime_ns
     Database(old_file).close()
     assert copy.stat().st_mtime_ns == changed
+
+
+def test_copy_is_deleted_after_a_month(old_file):
+    """It contains messages that the user may have deleted meanwhile."""
+    Database(old_file).close()
+    copy, now = backup_file(old_file, 1), time.time()
+    remove_old_backups(old_file, now + 29 * 24 * 3600)
+    assert copy.exists()
+    remove_old_backups(old_file, now + 31 * 24 * 3600)
+    assert not copy.exists() and old_file.exists()
 
 
 def test_new_database_needs_no_copy(tmp_path):

@@ -34,7 +34,7 @@ from hermit.network.host_addresses import listen_addresses
 from hermit.network.lxmf_service import LxmfService
 from hermit.network.network_config import NetworkConfig
 from hermit.network.reticulum_manager import ReticulumManager
-from hermit.storage.database import Database
+from hermit.storage.database import Database, remove_old_backups
 from hermit.storage.repositories import SettingsRepository
 from hermit.utils.logging_config import configure_logging
 from hermit.utils.validation import validate_name
@@ -112,6 +112,7 @@ class HermitApplication:
             self.profiles.finish_deletions()
             self._open_paths(self.profiles.selected)
             self._database = Database(self.paths.database_file)
+            remove_old_backups(self.paths.database_file, time.time())
             self.settings = SettingsService(SettingsRepository(self._database))
             self._load_identity()
         except BaseException:
