@@ -143,6 +143,7 @@ QComboBox QAbstractItemView, QListView#suggestions {
     background: @surface_elevated; border: 1px solid @border; border-radius: 0; padding: 4px;
     outline: none;
 }
+QListView#suggestions { padding: 0 4px; }  /* Qt reserves no room for more. */
 QComboBox QAbstractItemView::item { min-height: 28px; padding: 0 8px; border-radius: 4px; }
 QComboBox QAbstractItemView::item:selected { background: @pressed; color: @text; }
 

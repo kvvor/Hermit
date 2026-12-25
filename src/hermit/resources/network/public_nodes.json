@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "rmap-backbone-1",
+      "name": "RMAP Backbone 1",
+      "host": "rmap.world",
+      "port": 4242,
+      "interface": "TCPClientInterface",
+      "operator": "RMAP",
+      "source": "https://rmap.world/services.html"
+    },
+    {
+      "id": "rmap-backbone-2",
+      "name": "RMAP Backbone 2",
+      "host": "rmap.world",
+      "port": 4343,
+      "interface": "TCPClientInterface",
+      "operator": "RMAP",
+      "source": "https://rmap.world/services.html"
+    },
+    {
+      "id": "nepamesh",
+      "name": "NEPAMesh",
+      "host": "reticulum.nepamesh.com",
+      "port": 4242,
+      "interface": "TCPClientInterface",
+      "operator": "NEPAMesh",
+      "source": "https://nepamesh.com/nepamesh-reticulum-primer/"
+    },
+    {
+      "id": "chicagoland",
+      "name": "Chicagoland Reticulum",
+      "host": "rns.reticulum.world",
+      "port": 6666,
+      "interface": "TCPClientInterface",
+      "operator": "Chicagoland Reticulum Network",
+      "source": "https://reticulum.world/configs.html"
+    },
+    {
+      "id": "reticulumnet-nl",
+      "name": "ReticulumNet Netherlands",
+      "host": "node.reticulumnet.nl",
+      "port": 4242,
+      "interface": "TCPClientInterface",
+      "operator": "ReticulumNet",
+      "source": "https://www.reticulumnet.nl/en/"
+    }
+  ]
+}

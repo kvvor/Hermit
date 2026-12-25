@@ -1,7 +1,7 @@
 """The complete window with real services, a real database and a fake network."""
 
 import pytest
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import QDialog, QMainWindow, QWidget
 
 from fakes import OfflineApplication
@@ -31,6 +31,7 @@ class _WindowWatcher(QObject):
             event.type() == QEvent.Type.Show
             and isinstance(watched, QWidget)
             and watched.isWindow()
+            and watched.windowType() is not Qt.WindowType.Popup  # Drop-down lists and menus.
             and not isinstance(watched, QMainWindow | QDialog | SplashScreen)
         ):
             self.unexpected.append(f"{type(watched).__name__} {watched.objectName()}")

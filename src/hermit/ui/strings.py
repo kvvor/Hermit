@@ -1,5 +1,6 @@
 """All texts of the interface in one place, as preparation for translations."""
 
+from hermit.core.endpoint_check import EndpointResult
 from hermit.models.message import DeliveryStatus
 from hermit.models.network import Membership, NetworkState, NetworkStatus, TcpState
 from hermit.models.network_profile import (
@@ -258,6 +259,21 @@ TCP_ENABLE = "Enable TCP connection"
 TCP_HINT = "Connects to a Reticulum endpoint that you trust, for example over the Internet."
 TCP_HOST = "Hostname or IP address"
 TCP_PORT = "Port"
+CUSTOM_ADDRESS = "+ Custom address"
+PUBLIC_NODES_NOTE = (
+    "Public nodes are operated by third parties and may observe your IP address and connection "
+    "metadata."
+)
+TEST_CONNECTION = "Test connection"
+TESTING_CONNECTION = "Testing connection..."
+ENDPOINT_RESULTS = {
+    EndpointResult.REACHABLE: "TCP endpoint reachable",
+    EndpointResult.TIMED_OUT: "Connection timed out",
+    EndpointResult.REFUSED: "Connection refused",
+    EndpointResult.UNRESOLVED: "Hostname could not be resolved",
+    EndpointResult.FAILED: "Connection failed",
+}
+ENDPOINT_REACHABLE_NOTE = "This does not prove that a Reticulum node is running there."
 APPLY = "Apply settings"
 RESTART_NOTICE = "Restart Hermit to use the changed network settings."
 ANNOUNCE = "Announce identity"

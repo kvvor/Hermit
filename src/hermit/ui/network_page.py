@@ -1,15 +1,21 @@
 """The network page of the settings: which network is used, and how it is connected."""
 
-from PySide6.QtCore import Signal
+import contextlib
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QHideEvent
 from PySide6.QtWidgets import (
     QCheckBox,
     QGridLayout,
+    QHBoxLayout,
     QLineEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from hermit.application import HermitApplication
+from hermit.config.public_nodes import load_public_nodes
+from hermit.core.endpoint_check import EndpointCheck, EndpointResult
 from hermit.core.errors import HermitError
 from hermit.models.network import NetworkStatus
 from hermit.models.network_profile import (
@@ -30,6 +36,7 @@ from hermit.ui.components.forms import (
     row,
     show_result,
 )
+from hermit.ui.components.node_selector import NodeSelector
 from hermit.ui.components.status_view import MODE_ICONS, StatusView
 from hermit.ui.components.widgets import (
     ElidedLabel,
@@ -50,6 +57,7 @@ from hermit.ui.network_dialogs import (
     ask_to_leave,
     endpoint_row,
 )
+from hermit.utils.validation import validate_host, validate_port
 
 
 class NetworkPage(QWidget):
@@ -60,9 +68,13 @@ class NetworkPage(QWidget):
     """
 
     restart_requested = Signal()
+    #: Comes from the thread of a test, with the test and its result.
+    _endpoint_tested = Signal(object, object)
 
     def __init__(self, app: HermitApplication) -> None:
         super().__init__(objectName="transparent")
+        self._test: EndpointCheck | None = None
+        self._endpoint_tested.connect(self._show_test_result, Qt.ConnectionType.QueuedConnection)
         self._app = app
         #: The network that the user has chosen but not confirmed yet.
         self._chosen: NetworkProfile | None = None
@@ -163,17 +175,23 @@ class NetworkPage(QWidget):
             self.apply_button.clicked.connect(self._apply_local_only)
             return
         self.tcp_checkbox = QCheckBox(strings.TCP_ENABLE, checked=settings.tcp_enabled)
-        self.host_input = QLineEdit(settings.tcp_host, placeholderText="node.example.org")
+        self.host_input = NodeSelector(load_public_nodes())
+        self.host_input.setText(settings.tcp_host)
+        self.host_input.node_chosen.connect(self._on_node_chosen)
         self.port_input = QLineEdit(
             str(settings.tcp_port) if settings.tcp_port else "", placeholderText="4242"
         )
         self.port_input.setFixedWidth(110)
-        for box in (self.host_input, self.port_input):
+        self.test_button = push_button(strings.TEST_CONNECTION)
+        self.test_button.clicked.connect(self._test_endpoint)
+        self.test_note = label(role="small", wrap=True)
+        for box in (self.host_input, self.port_input, self.test_button):
             box.setEnabled(settings.tcp_enabled)
-            box.returnPressed.connect(self._apply_public)
-            box.textChanged.connect(self._clear_note)
             self.tcp_checkbox.toggled.connect(box.setEnabled)
-        self.tcp_checkbox.toggled.connect(self._clear_note)
+        for line_edit in (self.host_input.lineEdit(), self.port_input):
+            line_edit.returnPressed.connect(self._apply_public)
+            line_edit.textChanged.connect(self._on_endpoint_edited)
+        self.tcp_checkbox.toggled.connect(self._on_endpoint_edited)
         self.apply_button.clicked.connect(self._apply_public)
         section.body.addSpacing(8)
         section.body.addWidget(self.tcp_checkbox)
@@ -181,6 +199,12 @@ class NetworkPage(QWidget):
         section.body.addLayout(
             endpoint_row((strings.TCP_HOST, self.host_input), (strings.TCP_PORT, self.port_input))
         )
+        section.body.addWidget(label(strings.PUBLIC_NODES_NOTE, "small", wrap=True))
+        test = QHBoxLayout()
+        test.setSpacing(10)
+        test.addWidget(self.test_button)
+        test.addWidget(self.test_note, 1)
+        section.body.addLayout(test)
 
     def _add_private_controls(self, section: Section, profile: NetworkProfile) -> None:
         self.private_name = label(profile.display_name, "contact")
@@ -472,6 +496,50 @@ class NetworkPage(QWidget):
             self.host_input.setText(settings.tcp_host)
             self.port_input.setText(str(settings.tcp_port))
         self._on_applied()
+
+    def _on_node_chosen(self, _host: str, port: int) -> None:
+        """The user has picked an entry of the list. Nothing is connected or saved yet."""
+        self.port_input.setText(str(port))
+
+    def _on_endpoint_edited(self) -> None:
+        self._clear_note()
+        self._cancel_test()
+        self.test_note.setText("")
+
+    def _test_endpoint(self) -> None:
+        """Open one TCP connection to the endpoint in the fields, without using it."""
+        self._cancel_test()
+        try:
+            host = validate_host(self.host_input.text())
+            port = validate_port(self.port_input.text())
+        except HermitError as exc:
+            self.test_note.setText(exc.user_message)
+            return
+        self.test_note.setText(strings.TESTING_CONNECTION)
+        self._test = EndpointCheck(host, port, self._report_test)
+        self._test.start()
+
+    def _report_test(self, test: EndpointCheck, result: EndpointResult) -> None:
+        with contextlib.suppress(RuntimeError):  # The page was closed in this moment.
+            self._endpoint_tested.emit(test, result)
+
+    def _show_test_result(self, test: EndpointCheck, result: EndpointResult) -> None:
+        if test is not self._test:  # The address has been changed since then.
+            return
+        self._test = None
+        text = strings.ENDPOINT_RESULTS[result]
+        if result is EndpointResult.REACHABLE:
+            text = f"{text}. {strings.ENDPOINT_REACHABLE_NOTE}"
+        self.test_note.setText(text)
+
+    def _cancel_test(self) -> None:
+        if self._test is not None:
+            self._test.cancel()
+            self._test = None
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        self._cancel_test()
 
     def _apply_local_only(self) -> None:
         self._app.update_settings(lan_enabled=self.lan_checkbox.isChecked())

@@ -37,6 +37,7 @@ where = ["src"]
 hermit = [
     "resources/styles/*.qss",
     "resources/icons/*.svg",
+    "resources/network/*.json",
     "resources/brand/*",
     "resources/brand/splash/*",
     "resources/brand/splash/masks/*",
