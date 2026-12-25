@@ -3,7 +3,8 @@
     python tools/smoke_test.py dist/Hermit/Hermit.exe [--screenshots DIRECTORY]
 
 The test uses temporary profiles without any network interface, so it neither sends anything
-nor triggers a firewall question. The window is visible for a few seconds.
+nor triggers a firewall question. The window is visible for a few seconds. The temporary
+profiles are not deleted. Their folder is printed at the end.
 """
 
 import argparse
@@ -108,41 +109,42 @@ def main() -> None:
     pictures = arguments.screenshots
     application = QGuiApplication([])
 
-    with tempfile.TemporaryDirectory(prefix="hermit-smoke-") as directory:
-        print("First launch")
-        fresh = Path(directory) / "fresh"
-        run(executable, fresh, None, pictures and pictures / "first_launch.png")
-        if AppPaths(fresh).identity_file.exists():
-            raise SystemExit("FAILED: an identity was created without the user")
+    directory = tempfile.mkdtemp(prefix="hermit-smoke-")
+    print("First launch")
+    fresh = Path(directory) / "fresh"
+    run(executable, fresh, None, pictures and pictures / "first_launch.png")
+    if AppPaths(fresh).identity_file.exists():
+        raise SystemExit("FAILED: an identity was created without the user")
 
-        print("Existing profile")
-        paths = AppPaths(Path(directory) / "profile")
+    print("Existing profile")
+    paths = AppPaths(Path(directory) / "profile")
+    app = HermitApplication(paths)
+    app.open()
+    address = app.create_profile("Smoke test").lxmf_address
+    app.update_settings(lan_enabled=False)
+    app._start_services()
+    app.contacts.add("Алиса", CONTACT)
+    app.messaging.send(CONTACT, "Привет 🌲")
+    app.close()
+    for number in (1, 2):
+        picture = pictures and pictures / f"profile_{number}.png"
+        run(executable, paths.root, "LXMF 1.3.2 started", picture, animated=number == 1)
         app = HermitApplication(paths)
         app.open()
-        address = app.create_profile("Smoke test").lxmf_address
-        app.update_settings(lan_enabled=False)
-        app._start_services()
-        app.contacts.add("Алиса", CONTACT)
-        app.messaging.send(CONTACT, "Привет 🌲")
+        app.update_preferences(startup_animation=False)
         app.close()
-        for number in (1, 2):
-            picture = pictures and pictures / f"profile_{number}.png"
-            run(executable, paths.root, "LXMF 1.3.2 started", picture, animated=number == 1)
-            app = HermitApplication(paths)
-            app.open()
-            app.update_settings(startup_animation=False)
-            app.close()
 
-        app = HermitApplication(paths)
-        app.open()
-        app._start_services()
-        try:
-            stored = [message.content for message in app.messaging.history(CONTACT, 10)]
-            if app.profile.lxmf_address != address or stored != ["Привет 🌲"]:
-                raise SystemExit("FAILED: the profile has changed after the restart")
-        finally:
-            app.close()
+    app = HermitApplication(paths)
+    app.open()
+    app._start_services()
+    try:
+        stored = [message.content for message in app.messaging.history(CONTACT, 10)]
+        if app.profile.lxmf_address != address or stored != ["Привет 🌲"]:
+            raise SystemExit("FAILED: the profile has changed after the restart")
+    finally:
+        app.close()
     del application
+    print(f"The temporary data of this test are in {directory}")
     print("OK: start, resources, network stack, shutdown and persistence work")
 
 

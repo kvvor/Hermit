@@ -66,7 +66,7 @@ class GroupDialog(BaseDialog):
             self.body.addWidget(self.name_input)
             self.body.addSpacing(6)
         self.picker = ContactPicker(contacts, limit)
-        self.body.addWidget(caption(strings.MEMBERS, self.picker.search))
+        self.body.addWidget(caption(strings.MEMBERS))
         self.body.addWidget(self.picker)
         self.body.addSpacing(6)
         self.body.addWidget(label(strings.INVITATION_NOTE, "small", wrap=True))
