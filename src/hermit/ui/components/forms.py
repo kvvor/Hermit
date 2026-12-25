@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from hermit.ui import icons, strings
-from hermit.ui.components.widgets import label, set_style_property
+from hermit.ui.components.widgets import label, line, set_style_property
 
 
 def new_page(title: str) -> tuple[QWidget, QVBoxLayout]:
@@ -85,6 +85,16 @@ class Section(QWidget):
         self.body.setSpacing(6)
         if title:
             self.body.addWidget(label(title, "section"))
+
+
+def divided(title: str) -> Section:
+    """A section with a line above its title."""
+    section = Section()
+    section.body.addSpacing(8)
+    section.body.addWidget(line())
+    section.body.addSpacing(4)
+    section.body.addWidget(label(title, "section"))
+    return section
 
 
 class Notice(QFrame):

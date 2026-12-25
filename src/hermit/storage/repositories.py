@@ -96,7 +96,8 @@ class BlockedUserRepository:
     def all(self) -> list[BlockedUser]:
         rows = self._db.query(
             "SELECT b.address, b.created_at, c.display_name FROM blocked_users b "
-            "LEFT JOIN contacts c ON c.lxmf_address = b.address "
+            "LEFT JOIN contacts c "
+            "ON c.lxmf_address = b.address AND c.contact_state = 'accepted' "
             "ORDER BY c.display_name IS NULL, c.display_name COLLATE NOCASE, b.address"
         )
         return [BlockedUser(row["address"], row["display_name"], row["created_at"]) for row in rows]

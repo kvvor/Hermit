@@ -29,6 +29,10 @@ def list_time(timestamp: float, today: date | None = None) -> str:
     return clock(timestamp) if text == strings.TODAY else text
 
 
+def date_and_time(timestamp: float) -> str:
+    return f"{day(timestamp)}, {clock(timestamp)}"
+
+
 def same_day(first: float, second: float) -> bool:
     return datetime.fromtimestamp(first).date() == datetime.fromtimestamp(second).date()
 

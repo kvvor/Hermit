@@ -26,8 +26,8 @@ log = logging.getLogger(__name__)
 
 NO_NETWORK = "There is no network connection. Check the network settings and try again."
 NO_IDENTITY = (
-    "Could not resolve the recipient identity. The recipient may be offline, or not connected "
-    "to the same Reticulum network."
+    "Could not resolve the recipient identity. The recipient may be offline, not connected to "
+    "the same Reticulum network, or may not have announced the address yet."
 )
 NO_ROUTE = "No route to the recipient was found. They may be offline."
 NOT_REACHED = "The recipient could not be reached. They may be offline."

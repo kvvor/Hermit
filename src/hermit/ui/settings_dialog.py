@@ -1,4 +1,4 @@
-"""Settings: profile, network, appearance and information about the application."""
+"""Settings: profile, network, privacy, appearance and information about the application."""
 
 import PySide6
 from PySide6.QtCore import QSize, Qt, QUrl, Signal
@@ -26,13 +26,15 @@ from hermit.ui.components.atmosphere import GrainSurface
 from hermit.ui.components.forms import caption, new_page, row, scrollable, show_result
 from hermit.ui.components.widgets import CopyAddressButton, LogoLabel, label, push_button
 from hermit.ui.network_page import NetworkPage
+from hermit.ui.privacy_page import PrivacyPage
 from hermit.ui.theme import COLORS
 from hermit.utils.validation import MAX_NAME_LENGTH
 
-PROFILE, NETWORK, APPEARANCE, ABOUT = range(4)
+PROFILE, NETWORK, PRIVACY, APPEARANCE, ABOUT = range(5)
 _SECTIONS = (
     (strings.SECTION_PROFILE, "user"),
     (strings.SECTION_NETWORK, "network"),
+    (strings.SECTION_PRIVACY, "privacy"),
     (strings.SECTION_APPEARANCE, "appearance"),
     (strings.SECTION_ABOUT, "info"),
 )
@@ -62,10 +64,14 @@ class SettingsDialog(QDialog):
             self.sections.addItem(QListWidgetItem(icons.icon(icon), text))
         self.network = NetworkPage(app)
         self.network.restart_requested.connect(self.restart_requested)
+        self.privacy = PrivacyPage(app)
+        self.privacy.network_settings_requested.connect(lambda: self.show_page(NETWORK))
+        self.network.auto_announce_checkbox.toggled.connect(self.privacy.refresh)
         self.pages = QStackedWidget()
         for page in (
             self._profile_page(),
             self.network,
+            self.privacy,
             self._appearance_page(),
             self._about_page(),
         ):

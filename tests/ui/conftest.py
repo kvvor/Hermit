@@ -65,15 +65,20 @@ def app(new_app):
 
 @pytest.fixture
 def show(qtbot):
+    # As in the real application, a window stays alive after it was closed.
+    windows = []
+
     def show(app: HermitApplication) -> MainWindow:
         window = MainWindow(app, Appearance())
+        windows.append(window)
         qtbot.addWidget(window)
         window.show()
         window.activateWindow()
         qtbot.waitUntil(window.isActiveWindow)
         return window
 
-    return show
+    yield show
+    windows.clear()
 
 
 @pytest.fixture

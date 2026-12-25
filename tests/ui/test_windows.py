@@ -275,7 +275,7 @@ def test_everything_can_be_reached_with_the_tab_key(window, app, qtbot):
     sidebar.search.setFocus()
     order = [
         sidebar.search, sidebar.new_contact, sidebar.conversations, sidebar.settings_button,
-        chat.copy_button, chat.edit_button, chat.delete_button, chat.history,
+        chat.copy_button, chat.edit_button, chat.block_button, chat.delete_button, chat.history,
         chat.composer.edit, chat.composer.send, sidebar.search,
     ]  # fmt: skip
     for current, following in pairwise(order):

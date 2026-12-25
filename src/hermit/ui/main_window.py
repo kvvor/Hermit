@@ -19,6 +19,7 @@ from hermit import APP_NAME
 from hermit.application import HermitApplication
 from hermit.core.errors import HermitError
 from hermit.core.events import (
+    AddressAnnounced,
     ConversationsChanged,
     Event,
     InvalidMessageRejected,
@@ -27,12 +28,14 @@ from hermit.core.events import (
     NetworkStatusChanged,
     QuarantineChanged,
 )
-from hermit.models.network_profile import NetworkProfile
+from hermit.models.network import NetworkStatus, TcpState
+from hermit.models.network_profile import NetworkMode, NetworkProfile
 from hermit.ui import icons, strings
 from hermit.ui.appearance import Appearance
 from hermit.ui.chat_view import ChatView
 from hermit.ui.components.atmosphere import AtmosphereSurface, GrainSurface
 from hermit.ui.components.conversation_list import ConversationList
+from hermit.ui.components.forms import Notice
 from hermit.ui.components.status_view import NetworkLabel, StatusView
 from hermit.ui.components.widgets import (
     ElidedLabel,
@@ -43,7 +46,7 @@ from hermit.ui.components.widgets import (
     push_button,
     set_tooltip,
 )
-from hermit.ui.dialogs import ContactDialog
+from hermit.ui.dialogs import ConfirmDialog, ContactDialog
 from hermit.ui.event_bridge import EventBridge
 from hermit.ui.onboarding import OnboardingView
 from hermit.ui.settings_dialog import SettingsDialog
@@ -80,6 +83,8 @@ class Sidebar(GrainSurface):
         self.lists.addWidget(self.empty)
         self.notice = label(role="small", wrap=True)
         self.notice.hide()
+        self.announce_hint = AnnounceHint()
+        self.announce_hint.hide()
         self.network = NetworkLabel(profile)
         self.status = StatusView()
         self.settings_button = icon_button("settings", f"{strings.SETTINGS} (Ctrl+,)")
@@ -118,7 +123,11 @@ class Sidebar(GrainSurface):
         layout.addLayout(header)
         layout.addLayout(tools)
         layout.addWidget(self.lists, 1)
+        hints = QVBoxLayout()
+        hints.setContentsMargins(12, 0, 12, 8)
+        hints.addWidget(self.announce_hint)
         layout.addLayout(notices)
+        layout.addLayout(hints)
         layout.addWidget(line())
         layout.addLayout(footer)
 
@@ -152,6 +161,16 @@ class Sidebar(GrainSurface):
     def _show_quarantine(self) -> None:
         self.notice.setText(strings.quarantine_text(self._quarantined))
         self.notice.setVisible(self._quarantined > 0)
+
+
+class AnnounceHint(Notice):
+    """Explains why nobody writes: an unknown address cannot be found on the public network."""
+
+    def __init__(self) -> None:
+        self.dismiss_button = push_button(strings.DISMISS, "link")
+        self.announce_button = push_button(strings.ANNOUNCE_NOW, "link")
+        super().__init__(self.dismiss_button, self.announce_button)
+        self.text.setText(strings.NOT_ANNOUNCED_TEXT)
 
 
 class Workspace(QSplitter):
@@ -188,6 +207,9 @@ class Workspace(QSplitter):
         self.sidebar.conversations.opened.connect(self.open_conversation)
         self.sidebar.conversations.confirmed.connect(self.chat.focus_input)
         self.chat.closed.connect(self._show_empty_state)
+        hint = self.sidebar.announce_hint
+        hint.announce_button.clicked.connect(self._announce)
+        hint.dismiss_button.clicked.connect(self._dismiss_announce_hint)
         self.sidebar.set_quarantined(app.messaging.quarantined_count())
         self.refresh_conversations()
 
@@ -196,6 +218,35 @@ class Workspace(QSplitter):
         self.chat.open(address)
         if self.chat.address is not None:
             self.sidebar.conversations.select(address)
+
+    def set_status(self, status: NetworkStatus) -> None:
+        self.sidebar.status.set_status(status)
+        self.update_announce_hint()
+
+    def update_announce_hint(self) -> None:
+        """Only the public network needs it. The host of a private one asks all members."""
+        status, settings = self._app.network_status, self._app.settings.current
+        self.sidebar.announce_hint.setVisible(
+            status.mode is NetworkMode.PUBLIC
+            and status.tcp.state is TcpState.CONNECTED
+            and status.address_ready
+            and not settings.auto_announce
+            and not settings.last_announced_at
+            and not settings.announce_hint_hidden
+        )
+
+    def _announce(self) -> None:
+        try:
+            self._app.announce()
+        except HermitError as exc:
+            self.sidebar.show_notice(exc.user_message)
+        else:
+            self.sidebar.show_notice(strings.ANNOUNCEMENT_SENT)
+        self.update_announce_hint()
+
+    def _dismiss_announce_hint(self) -> None:
+        self._app.update_settings(announce_hint_hidden=True)
+        self.update_announce_hint()
 
     def refresh_network_name(self) -> None:
         opened = self._app.network_profile.id
@@ -247,6 +298,24 @@ class MainWindow(QMainWindow):
         if view is not None:
             view.play_effect()
 
+    def show_pending_notices(self) -> None:
+        """Tell the user of an older profile once what has changed about announcements."""
+        if self.workspace is None or not self._app.settings.current.announce_notice:
+            return
+        dialog = ConfirmDialog(
+            self,
+            strings.ANNOUNCE_NOTICE_TITLE,
+            strings.ANNOUNCE_NOTICE_TEXT,
+            strings.KEEP_ON,
+            dangerous=False,
+        )
+        dialog.cancel_button.setText(strings.TURN_OFF)
+        dialog.cancel_button.clicked.connect(lambda: self._app.update_settings(auto_announce=False))
+        # Also after closing the dialog in another way. Announcements then stay on.
+        dialog.finished.connect(lambda: self._app.update_settings(announce_notice=False))
+        dialog.confirm_button.setFocus()
+        dialog.open()
+
     def show_problem(self, text: str) -> None:
         """Report something unexpected without interrupting the user."""
         if self.workspace is not None:
@@ -261,7 +330,7 @@ class MainWindow(QMainWindow):
         sidebar = self.workspace.sidebar
         sidebar.new_contact_requested.connect(self.add_contact)
         sidebar.settings_requested.connect(self.open_settings)
-        sidebar.status.set_status(self._app.network_status)
+        self.workspace.set_status(self._app.network_status)
         self.setCentralWidget(self.workspace)
         for keys, action in (
             (QKeySequence.StandardKey.New, self.add_contact),
@@ -329,10 +398,14 @@ class MainWindow(QMainWindow):
             case InvalidMessageRejected():
                 workspace.sidebar.show_notice(strings.INVALID_SIGNATURE)
             case NetworkStatusChanged(status):
-                workspace.sidebar.status.set_status(status)
+                workspace.set_status(status)
                 workspace.chat.refresh_route()
                 if self.settings_dialog is not None:
                     self.settings_dialog.set_status(status)
+            case AddressAnnounced():
+                workspace.update_announce_hint()
+                if self.settings_dialog is not None:
+                    self.settings_dialog.network.show_last_announcement()
 
     @Slot()
     def _refresh_workspace(self) -> None:
@@ -358,6 +431,7 @@ class MainWindow(QMainWindow):
         self._refresh_workspace()
         if self.workspace is not None:
             self.workspace.refresh_network_name()
+            self.workspace.update_announce_hint()
 
     @Slot()
     def _focus_search(self) -> None:

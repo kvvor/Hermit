@@ -77,6 +77,8 @@ class ChatView(QWidget):
         self.copy_button = CopyAddressButton(variant="quiet")
         self.edit_button = icon_button("edit", strings.EDIT_CONTACT)
         self.edit_button.clicked.connect(self._edit)
+        self.block_button = icon_button("block", strings.BLOCK)
+        self.block_button.clicked.connect(self._block)
         self.delete_button = icon_button("trash", strings.DELETE_CONTACT)
         self.delete_button.clicked.connect(self._delete)
 
@@ -99,6 +101,7 @@ class ChatView(QWidget):
         row.addLayout(texts, 1)
         row.addWidget(self.copy_button)
         row.addWidget(self.edit_button)
+        row.addWidget(self.block_button)
         row.addWidget(self.delete_button)
         return header
 
@@ -266,11 +269,16 @@ class ChatView(QWidget):
         ).open()
 
     def _ignore(self) -> None:
+        self._ask_to_block(strings.IGNORE_TITLE, strings.IGNORE_TEXT, strings.IGNORE)
+
+    def _block(self) -> None:
+        title = strings.BLOCK_TITLE.format(name=self.name_label.text())
+        self._ask_to_block(title, strings.BLOCK_TEXT, strings.BLOCK)
+
+    def _ask_to_block(self, title: str, text: str, confirm: str) -> None:
         address = self._address
         assert address is not None
-        dialog = ConfirmDialog(
-            self.window(), strings.IGNORE_TITLE, strings.IGNORE_TEXT, strings.IGNORE
-        )
+        dialog = ConfirmDialog(self.window(), title, text, confirm)
         dialog.confirmed.connect(lambda _: self._attempt(lambda: self._contacts.block(address)))
         dialog.open()
 

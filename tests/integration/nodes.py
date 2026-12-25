@@ -18,6 +18,8 @@ from pathlib import Path
 import pytest
 
 from hermit.config.paths import AppPaths
+from hermit.storage.database import Database
+from hermit.storage.repositories import SettingsRepository
 
 HERE = Path(__file__).parent
 PROBE = HERE.parents[1] / "tools" / "network_probe.py"
@@ -280,8 +282,14 @@ class Agent:
 
 
 def copy_profile(source: Path, target: Path) -> None:
-    """Copy a prepared profile, without its lock."""
+    """Copy a prepared profile and give it the settings of a new one.
+
+    The prepared profile may come from an older version, which announced the address by itself.
+    """
     shutil.copytree(source, target)
+    database = Database(AppPaths(target).database_file)
+    SettingsRepository(database).set_many({"auto_announce": "0", "announce_notice": "0"})
+    database.close()
 
 
 def use_prepared_identity(source: Path, paths: AppPaths) -> None:

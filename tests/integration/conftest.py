@@ -5,7 +5,16 @@ import time
 from pathlib import Path
 
 import pytest
-from nodes import PROBE, Agent, Hub, Nodes, Program, free_port, use_prepared_identity
+from nodes import (
+    PROBE,
+    Agent,
+    Hub,
+    Nodes,
+    Program,
+    copy_profile,
+    free_port,
+    use_prepared_identity,
+)
 
 from hermit.config.paths import AppPaths, ProfileLock
 from hermit.core.errors import ProfileInUseError
@@ -69,7 +78,7 @@ def hub(tmp_path):
 def nodes(prepared, tmp_path, hub):
     """Two fresh copies of the prepared profiles and a hub."""
     for name in ("a", "b"):
-        shutil.copytree(prepared[name], tmp_path / name)
+        copy_profile(prepared[name], tmp_path / name)
     return Nodes(tmp_path, hub)
 
 
@@ -132,7 +141,7 @@ def public(tmp_path, prepared, hub):
 
     def start(name: str, *options: object) -> Agent:
         if not (tmp_path / name).exists():
-            shutil.copytree(prepared[name], tmp_path / name)
+            copy_profile(prepared[name], tmp_path / name)
         agents.append(Agent(tmp_path / name, "--tcp", hub.port, *options))
         return agents[-1]
 

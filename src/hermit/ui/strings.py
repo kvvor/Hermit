@@ -1,5 +1,6 @@
 """All texts of the interface in one place, as preparation for translations."""
 
+from hermit.config.settings import MessagePolicy
 from hermit.core.endpoint_check import EndpointResult
 from hermit.models.message import DeliveryStatus
 from hermit.models.network import Membership, NetworkState, NetworkStatus, TcpState
@@ -89,13 +90,21 @@ DELETE_CONVERSATION_TEXT = "Its messages are permanently deleted from this devic
 DELETE = "Delete"
 IGNORE_TITLE = "Ignore this sender?"
 IGNORE_TEXT = (
-    "Further messages from this address are discarded. The sender is not told, and may still "
-    "see them as delivered. To undo this, add the address as a contact."
+    "The sender is blocked: further messages from this address are discarded. The sender is not "
+    "told, and may still see them as delivered. To undo this, open Settings, Privacy, Blocked "
+    "users."
+)
+BLOCK = "Block"
+BLOCK_TITLE = "Block {name}?"
+BLOCK_TEXT = (
+    "Everything from this address is discarded, and the conversation is hidden. The other side "
+    "is not told. The messages come back if you unblock the address in the privacy settings."
 )
 
 # Settings
 SECTION_PROFILE = "Profile"
 SECTION_NETWORK = "Network"
+SECTION_PRIVACY = "Privacy"
 SECTION_APPEARANCE = "Appearance"
 SECTION_ABOUT = "About"
 DISPLAY_NAME = "Display name"
@@ -152,6 +161,37 @@ LOCAL_ONLY_TEXT = (
     "network interfaces with it."
 )
 CREATE_AND_SWITCH = "Create and switch"
+
+# Privacy
+WHO_CAN_MESSAGE = "Who can message me"
+POLICIES = {
+    MessagePolicy.EVERYONE: "Everyone",
+    MessagePolicy.REQUESTS: "Message requests",
+    MessagePolicy.CONTACTS: "Contacts only",
+}
+POLICY_HINTS = {
+    MessagePolicy.EVERYONE: "Messages of unknown senders appear at once. The senders are added to "
+    "your contacts under their address.",
+    MessagePolicy.REQUESTS: "You decide about every unknown sender before you can answer.",
+    MessagePolicy.CONTACTS: "Messages of unknown senders are discarded without a notification.",
+}
+FILTER_NOTE = (
+    "Hermit filters messages after they have reached this computer. Senders are not told, and "
+    "may still see their messages as delivered."
+)
+READ_RECEIPTS = "Read receipts"
+SEND_READ_RECEIPTS = "Send read receipts"
+READ_RECEIPTS_HINT = "Let supported contacts know when you have read their messages."
+BLOCKED_USERS = "Blocked users"
+BLOCKED_USERS_HINT = (
+    "Everything from these addresses is discarded. You can block somebody in a conversation."
+)
+NOBODY_BLOCKED = "Nobody is blocked"
+UNKNOWN_SENDER = "Not in your contacts"
+UNBLOCK = "Unblock"
+AUTO_ANNOUNCE_IS_ON = "Hermit announces your address automatically in this network."
+AUTO_ANNOUNCE_IS_OFF = "Hermit announces your address in this network only when you ask for it."
+OPEN_NETWORK_SETTINGS = "Open network settings"
 
 # Private networks
 CREATE_PRIVATE_NETWORK = "Create Private Network"
@@ -276,9 +316,32 @@ ENDPOINT_RESULTS = {
 ENDPOINT_REACHABLE_NOTE = "This does not prove that a Reticulum node is running there."
 APPLY = "Apply settings"
 RESTART_NOTICE = "Restart Hermit to use the changed network settings."
-ANNOUNCE = "Announce identity"
-ANNOUNCE_HINT = "Publishes your address and display name on all connected networks."
-ANNOUNCED = "Announced."
+ANNOUNCEMENTS = "Announcements"
+AUTO_ANNOUNCE = "Automatic announcements"
+AUTO_ANNOUNCE_HINT = (
+    "Automatically publish your messaging address to the active network. Disabling this option "
+    "stops Hermit's automatic announcements. Previously shared addresses may remain known to "
+    "other users."
+)
+ANNOUNCE_ONCE_HINT = (
+    "Others may not be able to find you on the public network until your address has been "
+    "announced there. An announcement also contains your display name."
+)
+ANNOUNCE_NOW = "Announce now"
+ANNOUNCEMENT_SENT = "Announcement sent"
+LAST_ANNOUNCEMENT = "Last announcement: {time}"
+NEVER = "Never"
+NOT_ANNOUNCED_TEXT = "Others may not find you yet, because your address was never announced."
+DISMISS = "Dismiss"
+ANNOUNCE_NOTICE_TITLE = "Automatic announcements"
+ANNOUNCE_NOTICE_TEXT = (
+    "You can now decide whether Hermit announces your address by itself. For this existing "
+    "profile it stays switched on, as before, so that your contacts can still reach you. New "
+    "network profiles start with it switched off. You can change this at any time in the network "
+    "settings."
+)
+KEEP_ON = "Keep on"
+TURN_OFF = "Turn off"
 CONNECTION_STATUS = "Connection status"
 LAST_ERROR = "Last connection error"
 NONE = "None"

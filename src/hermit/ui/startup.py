@@ -134,6 +134,7 @@ class Startup(QObject):
         if splash is None:
             self.window.show()
             self.window.play_start_effect()
+            self.window.show_pending_notices()
             self.completed.emit()
         elif splash.is_finished:
             splash.hand_over(self.window)
@@ -150,6 +151,8 @@ class Startup(QObject):
     @Slot()
     def _on_handed_over(self) -> None:
         self.splash = None
+        if self.window is not None:
+            self.window.show_pending_notices()
         self.completed.emit()
 
     @Slot()

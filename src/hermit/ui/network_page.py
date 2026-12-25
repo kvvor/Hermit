@@ -2,7 +2,7 @@
 
 import contextlib
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QHideEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -31,6 +31,7 @@ from hermit.ui.components.forms import (
     Notice,
     Section,
     caption,
+    divided,
     field,
     new_page,
     row,
@@ -45,6 +46,7 @@ from hermit.ui.components.widgets import (
     push_button,
     set_tooltip,
 )
+from hermit.ui.formatting import date_and_time
 from hermit.ui.network_dialogs import (
     CopyButton,
     CreateNetworkDialog,
@@ -58,6 +60,8 @@ from hermit.ui.network_dialogs import (
     endpoint_row,
 )
 from hermit.utils.validation import validate_host, validate_port
+
+_ANNOUNCE_PAUSE_MS = 10_000
 
 
 class NetworkPage(QWidget):
@@ -126,7 +130,7 @@ class NetworkPage(QWidget):
     def _status_section(self) -> QWidget:
         self.status_view = StatusView()
         self.last_error = label(role="small", wrap=True, selectable=True)
-        section = _divided(strings.CONNECTION_STATUS)
+        section = divided(strings.CONNECTION_STATUS)
         section.body.addWidget(self.status_view)
         section.body.addWidget(self.last_error)
         return section
@@ -138,7 +142,7 @@ class NetworkPage(QWidget):
         self.join_button.clicked.connect(self.join_network)
         self.manage_button = push_button(strings.MANAGE_PROFILES)
         self.manage_button.clicked.connect(self.manage_profiles)
-        section = _divided(strings.NETWORK_PROFILES)
+        section = divided(strings.NETWORK_PROFILES)
         section.body.addLayout(row(self.create_button, self.join_button, self.manage_button))
         return section
 
@@ -152,7 +156,7 @@ class NetworkPage(QWidget):
         self.restart_notice = Notice(self.restart_button)
         self.restart_notice.text.setText(strings.RESTART_NOTICE)
 
-        section = _divided(strings.CONNECTION_SETTINGS)
+        section = divided(strings.CONNECTION_SETTINGS)
         if profile.is_private:
             self._add_private_controls(section, profile)
         else:
@@ -252,13 +256,28 @@ class NetworkPage(QWidget):
         section.body.addLayout(row(self.password_button, self.leave_button))
 
     def _announce_section(self) -> QWidget:
-        self.announce_button = push_button(strings.ANNOUNCE, icon="announce")
+        self.auto_announce_checkbox = QCheckBox(
+            strings.AUTO_ANNOUNCE, checked=self._app.settings.current.auto_announce
+        )
+        self.auto_announce_checkbox.toggled.connect(
+            lambda enabled: self._app.update_settings(auto_announce=enabled)
+        )
+        self.announce_button = push_button(strings.ANNOUNCE_NOW, icon="announce")
         self.announce_button.clicked.connect(self._announce)
         self.announce_note = label(role="small", wrap=True)
-        section = _divided(strings.ANNOUNCE)
-        section.body.addWidget(label(strings.ANNOUNCE_HINT, "small", wrap=True))
+        self.last_announcement = label(role="small", wrap=True)
+        # A second click would only repeat what the network is already passing on.
+        self._announce_pause = QTimer(self, singleShot=True, interval=_ANNOUNCE_PAUSE_MS)
+        self._announce_pause.timeout.connect(self._update_announce_button)
+        section = divided(strings.ANNOUNCEMENTS)
+        section.body.addWidget(self.auto_announce_checkbox)
+        section.body.addWidget(label(strings.AUTO_ANNOUNCE_HINT, "small", wrap=True))
+        if self._app.network_profile.mode is NetworkMode.PUBLIC:
+            section.body.addWidget(label(strings.ANNOUNCE_ONCE_HINT, "small", wrap=True))
         section.body.addLayout(row(self.announce_button))
         section.body.addWidget(self.announce_note)
+        section.body.addWidget(self.last_announcement)
+        self.show_last_announcement()
         return section
 
     def _advanced_section(self) -> QWidget:
@@ -334,9 +353,9 @@ class NetworkPage(QWidget):
         problem = status.error or status.host.problem or status.tcp.last_error
         self.last_error.setText(f"{strings.LAST_ERROR}: {problem}" if problem else "")
         self.last_error.setVisible(bool(problem))
-        self.announce_button.setEnabled(status.has_neighbours and status.address_ready)
+        self._update_announce_button()
         if status.has_interface and not status.address_ready:
-            self.announce_note.setText(strings.PREPARING_ADDRESS)
+            show_result(self.announce_note, strings.PREPARING_ADDRESS, ok=True)
         elif self.announce_note.text() == strings.PREPARING_ADDRESS:
             self.announce_note.setText("")
         self._show_details(status)
@@ -566,20 +585,25 @@ class NetworkPage(QWidget):
     def _clear_note(self) -> None:
         self.network_note.setText("")
 
+    def show_last_announcement(self) -> None:
+        last = self._app.settings.current.last_announced_at
+        text = date_and_time(last) if last else strings.NEVER
+        self.last_announcement.setText(strings.LAST_ANNOUNCEMENT.format(time=text))
+
+    def _update_announce_button(self) -> None:
+        self.announce_button.setEnabled(
+            self._status.has_neighbours
+            and self._status.address_ready
+            and not self._announce_pause.isActive()
+        )
+
     def _announce(self) -> None:
         try:
             self._app.announce()
         except HermitError as exc:
-            self.announce_note.setText(exc.user_message)
-        else:
-            self.announce_note.setText(strings.ANNOUNCED)
-
-
-def _divided(title: str) -> Section:
-    """A section with a line above its title."""
-    section = Section()
-    section.body.addSpacing(8)
-    section.body.addWidget(line())
-    section.body.addSpacing(4)
-    section.body.addWidget(label(title, "section"))
-    return section
+            show_result(self.announce_note, exc.user_message, ok=False)
+            return
+        show_result(self.announce_note, strings.ANNOUNCEMENT_SENT, ok=True)
+        self._announce_pause.start()
+        self._update_announce_button()
+        self.show_last_announcement()
