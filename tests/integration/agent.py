@@ -15,11 +15,14 @@ import threading
 import time
 from pathlib import Path
 
+import RNS
+
 from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
 from hermit.core.errors import HermitError
 from hermit.models.network_profile import NetworkMode
 from hermit.network.network_config import NetworkConfig
+from hermit.network.private_interfaces import is_protected
 
 _output_lock = threading.Lock()
 
@@ -42,10 +45,23 @@ def plain(value: object) -> object:
     return repr(value)
 
 
+class Inspection:
+    """What a test wants to know about Reticulum itself. Commands begin with "test."."""
+
+    @staticmethod
+    def interfaces() -> list[dict]:
+        return [
+            {"kind": type(entry).__name__, "protected": is_protected(entry)}
+            for entry in list(RNS.Transport.interfaces)
+        ]
+
+
 def execute(root: object, request: dict) -> None:
     """Run one command and print its result."""
     try:
         target = root
+        if request["call"].startswith("test."):
+            request["call"], target = request["call"].removeprefix("test."), Inspection
         for name in request["call"].split("."):
             target = getattr(target, name)
         if callable(target):

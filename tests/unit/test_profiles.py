@@ -2,7 +2,7 @@
 
 import pytest
 
-from fakes import ALICE, OfflineApplication, incoming
+from fakes import ALICE, OfflineApplication, Restarts, incoming
 from hermit.config.paths import AppPaths
 from hermit.config.settings import Preferences
 from hermit.core import credentials
@@ -241,22 +241,15 @@ def test_missing_profile_never_leads_to_the_public_network(profiles, paths):
 @pytest.fixture
 def open_app(paths, qapp):
     """Opens the selected profile, as every start of Hermit does."""
-    running = []
+    restarts = Restarts(paths)
 
     def open_app() -> OfflineApplication:
-        while running:
-            running.pop().close()
-        app = OfflineApplication(paths)
-        running.append(app)
-        app.open()
-        if app.needs_profile:
-            app.create_profile("Me")
+        app = restarts.open()
         app.start()
         return app
 
     yield open_app
-    for app in running:
-        app.close()
+    restarts.close()
 
 
 def test_profiles_never_share_contacts_messages_or_settings(open_app):

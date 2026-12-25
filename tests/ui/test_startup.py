@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QRect, QSize, Qt
@@ -15,7 +16,10 @@ from hermit import resources
 from hermit.config.paths import AppPaths
 from hermit.config.settings import Preferences
 from hermit.config.start_preferences import read_preferences
-from hermit.core.errors import StorageError
+from hermit.core.errors import ProfileInUseError, StorageError
+from hermit.core.profile_service import ProfileService
+from hermit.restart import restart_command
+from hermit.ui import strings
 from hermit.ui.animations import startup_animation as timeline
 from hermit.ui.animations.startup_animation import StartupAnimation
 from hermit.ui.settings_dialog import APPEARANCE
@@ -422,6 +426,29 @@ def test_start_error_ends_the_animation_and_is_reported(paths, begin, qtbot, ani
     startup.close()
 
 
+@pytest.mark.parametrize(
+    ("profile", "error", "has_choice"),
+    [
+        ("public", StorageError("broken"), False),
+        ("ab" * 16, StorageError("broken"), True),
+        ("ab" * 16, RuntimeError("bug"), True),
+        ("ab" * 16, ProfileInUseError("already open"), False),
+    ],
+)
+def test_public_profile_is_only_offered_if_another_one_failed(
+    paths, qtbot, profile, error, has_choice
+):
+    def fail():
+        raise error
+
+    preferences = Preferences(active_profile=profile, startup_animation=False)
+    startup = OfflineStartup(paths, preferences, fail)
+    with qtbot.waitSignal(startup.failed, timeout=3000) as failed:
+        startup.begin()
+    assert failed.args[1] is has_choice
+    startup.close()
+
+
 @pytest.mark.parametrize("animated", [True, False])
 def test_failure_of_the_main_window_ends_the_animation(paths, begin, qtbot, animated, monkeypatch):
     def fail(*_arguments):
@@ -458,3 +485,67 @@ def test_option_in_the_settings_is_saved(window, app):
     assert not read_preferences(app.paths).startup_animation
     checkbox.click()
     assert read_preferences(app.paths).startup_animation
+
+
+# --- Another network ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def main_program(monkeypatch, tmp_path):
+    """Runs ``main`` without a second QApplication and without starting a process."""
+    from hermit import main as program
+
+    started = []
+    monkeypatch.setattr(program, "start_again", started.append)
+    monkeypatch.setattr(program, "QApplication", _ExistingApplication)
+    monkeypatch.setattr(program, "Startup", _FailingStartup)
+    monkeypatch.setattr(program, "install_exception_hooks", lambda: None)
+    monkeypatch.setattr(program, "keep_interface_responsive", lambda: None)
+    data_dir = tmp_path / "data"
+    paths = AppPaths(data_dir)
+    paths.create_directories()
+    profiles = ProfileService(paths)
+    profiles.select(profiles.create_local_only("Me").id)
+    profiles.close()
+    return lambda: (program.main(["--data-dir", str(data_dir)]), started, paths)
+
+
+class _ExistingApplication:
+    """Passes everything on to the application of the test, which cannot be created twice."""
+
+    def __new__(cls, *_arguments):
+        return QApplication.instance()
+
+    exit = staticmethod(QApplication.exit)
+    setQuitOnLastWindowClosed = staticmethod(QApplication.setQuitOnLastWindowClosed)
+
+
+class _FailingStartup(OfflineStartup):
+    def __init__(self, paths, preferences, *, debug=False):
+        def fail():
+            raise StorageError("The data are missing.")
+
+        super().__init__(paths, replace(preferences, startup_animation=False), fail)
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_public_profile_is_opened_only_after_a_question(main_program, monkeypatch, accepted):
+    asked = []
+
+    def ask(title, text, question, action):
+        asked.append((text, action))
+        return accepted
+
+    monkeypatch.setattr("hermit.ui.dialogs.ask_after_error", ask)
+    code, started, paths = main_program()
+    assert asked == [("The data are missing.", strings.OPEN_PUBLIC_PROFILE)]
+    assert code == (0 if accepted else 1)
+    assert len(started) == (1 if accepted else 0)
+    assert (read_preferences(paths).active_profile == "public") is accepted
+
+
+def test_restart_uses_the_same_program_and_options(monkeypatch):
+    arguments = ["--data-dir", "C:/Users/Some One/data"]
+    assert restart_command(arguments) == [sys.executable, "-m", "hermit", *arguments]
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert restart_command(arguments) == [sys.executable, *arguments]

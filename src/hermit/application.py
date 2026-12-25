@@ -22,10 +22,11 @@ from hermit.core.identity_service import IdentityStore, delivery_address
 from hermit.core.messaging_service import MessagingService
 from hermit.core.outbound_worker import OutboundTimings
 from hermit.core.profile_service import ProfileService
-from hermit.models.network import NetworkPhase, NetworkStatus
+from hermit.models.network import ListenAddress, NetworkPhase, NetworkStatus
 from hermit.models.network_profile import NetworkMode, NetworkProfile, ProfileState
 from hermit.models.profile import Profile
 from hermit.network.controller import NOBODY_CONNECTED, NetworkController
+from hermit.network.host_addresses import listen_addresses
 from hermit.network.lxmf_service import LxmfService
 from hermit.network.network_config import NetworkConfig
 from hermit.network.reticulum_manager import ReticulumManager
@@ -268,6 +269,11 @@ class HermitApplication:
 
     def update_preferences(self, **changes: object) -> Preferences:
         return self.profiles.preferences.update(**changes)
+
+    @staticmethod
+    def listen_addresses() -> list[ListenAddress]:
+        """Addresses of this computer on which a private network can be hosted."""
+        return listen_addresses()
 
     def announce(self) -> None:
         """Announce the local address once. Raises ``NetworkError`` if that is not possible."""

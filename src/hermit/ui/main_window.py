@@ -6,6 +6,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
@@ -26,12 +27,13 @@ from hermit.core.events import (
     NetworkStatusChanged,
     QuarantineChanged,
 )
+from hermit.models.network_profile import NetworkProfile
 from hermit.ui import icons, strings
 from hermit.ui.appearance import Appearance
 from hermit.ui.chat_view import ChatView
 from hermit.ui.components.atmosphere import AtmosphereSurface, GrainSurface
 from hermit.ui.components.conversation_list import ConversationList
-from hermit.ui.components.status_view import StatusView
+from hermit.ui.components.status_view import NetworkLabel, StatusView
 from hermit.ui.components.widgets import (
     ElidedLabel,
     LogoLabel,
@@ -56,7 +58,7 @@ class Sidebar(GrainSurface):
     new_contact_requested = Signal()
     settings_requested = Signal()
 
-    def __init__(self, appearance: Appearance) -> None:
+    def __init__(self, appearance: Appearance, profile: NetworkProfile) -> None:
         super().__init__(appearance, COLORS.sidebar)
         self.setMinimumWidth(240)
         self.setMaximumWidth(420)
@@ -78,6 +80,7 @@ class Sidebar(GrainSurface):
         self.lists.addWidget(self.empty)
         self.notice = label(role="small", wrap=True)
         self.notice.hide()
+        self.network = NetworkLabel(profile)
         self.status = StatusView()
         self.settings_button = icon_button("settings", f"{strings.SETTINGS} (Ctrl+,)")
         self.settings_button.clicked.connect(self.settings_requested)
@@ -96,10 +99,14 @@ class Sidebar(GrainSurface):
         tools.setSpacing(6)
         tools.addWidget(self.search)
         tools.addWidget(self.new_contact)
+        connection = QVBoxLayout()
+        connection.setSpacing(6)
+        connection.addWidget(self.network)
+        connection.addWidget(self.status)
         footer = QHBoxLayout()
         footer.setContentsMargins(16, 10, 10, 12)
         footer.setSpacing(8)
-        footer.addWidget(self.status, 1)
+        footer.addLayout(connection, 1)
         footer.addWidget(self.settings_button)
         notices = QHBoxLayout()
         notices.setContentsMargins(16, 4, 16, 8)
@@ -153,7 +160,7 @@ class Workspace(QSplitter):
     def __init__(self, app: HermitApplication, appearance: Appearance) -> None:
         super().__init__(Qt.Orientation.Horizontal)
         self._app = app
-        self.sidebar = Sidebar(appearance)
+        self.sidebar = Sidebar(appearance, app.network_profile)
         self.chat = ChatView(app.contacts, app.messaging)
         self.empty_state = AtmosphereSurface(appearance, COLORS.chat)
         empty = QVBoxLayout(self.empty_state)
@@ -190,6 +197,12 @@ class Workspace(QSplitter):
         if self.chat.address is not None:
             self.sidebar.conversations.select(address)
 
+    def refresh_network_name(self) -> None:
+        opened = self._app.network_profile.id
+        for profile in self._app.profiles.all():
+            if profile.id == opened:
+                self.sidebar.network.set_name(profile.display_name)
+
     def refresh_conversations(self) -> None:
         self.sidebar.profile_name.setText(self._app.profile.display_name)
         self.sidebar.conversations.set_conversations(self._app.messaging.conversations())
@@ -202,6 +215,9 @@ class Workspace(QSplitter):
 
 
 class MainWindow(QMainWindow):
+    #: The window has closed, and Hermit should start again with the changed network.
+    restart_requested = Signal()
+
     def __init__(self, app: HermitApplication, appearance: Appearance) -> None:
         super().__init__()
         self._app = app
@@ -266,7 +282,16 @@ class MainWindow(QMainWindow):
     def open_settings(self) -> None:
         self.settings_dialog = SettingsDialog(self, self._app, self._appearance)
         self.settings_dialog.finished.connect(self._on_settings_closed)
+        self.settings_dialog.restart_requested.connect(self.restart)
         self.settings_dialog.open()
+
+    @Slot()
+    def restart(self) -> None:
+        """Close Hermit like the user would, then open it again."""
+        self.restart_requested.emit()
+        for dialog in self.findChildren(QDialog):  # A modal dialog would block the window.
+            dialog.close()
+        self.close()
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -331,6 +356,8 @@ class MainWindow(QMainWindow):
     def _on_settings_closed(self) -> None:
         self.settings_dialog = None
         self._refresh_workspace()
+        if self.workspace is not None:
+            self.workspace.refresh_network_name()
 
     @Slot()
     def _focus_search(self) -> None:

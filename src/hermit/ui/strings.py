@@ -1,7 +1,13 @@
 """All texts of the interface in one place, as preparation for translations."""
 
 from hermit.models.message import DeliveryStatus
-from hermit.models.network import NetworkState, NetworkStatus, TcpState
+from hermit.models.network import Membership, NetworkState, NetworkStatus, TcpState
+from hermit.models.network_profile import (
+    ConnectionType,
+    NetworkMode,
+    NetworkProfile,
+    ProfileState,
+)
 
 # General
 CANCEL = "Cancel"
@@ -98,6 +104,154 @@ IDENTITY_NOTE = (
     "The identity hash identifies your key pair. It is not an address and cannot receive "
     "messages. Give others the LXMF address."
 )
+SHOW_PASSWORD = "Show password"
+HIDE_PASSWORD = "Hide password"
+
+# Network page
+ACTIVE_NETWORK = "Active network"
+NETWORK_MODE = "Network mode"
+MODES = {
+    NetworkMode.PUBLIC: "Public Network",
+    NetworkMode.PRIVATE: "Private Network",
+    NetworkMode.LOCAL_ONLY: "Local Only",
+}
+MODE_TAGS = {
+    NetworkMode.PUBLIC: "Public",
+    NetworkMode.PRIVATE: "Private",
+    NetworkMode.LOCAL_ONLY: "Local",
+}
+MODE_HINTS = {
+    NetworkMode.PUBLIC: "Connect to the public Reticulum network.",
+    NetworkMode.PRIVATE: "Communicate inside an isolated network.",
+    NetworkMode.LOCAL_ONLY: "Use local network interfaces.",
+}
+NETWORK_PROFILES = "Network profiles"
+CREATE_NETWORK = "Create Network"
+JOIN_NETWORK = "Join Network"
+MANAGE_PROFILES = "Manage Profiles"
+CONNECTION_SETTINGS = "Connection settings"
+ADVANCED = "Advanced"
+SWITCH_NETWORK = "Restart and switch"
+SWITCH_TEXT = (
+    "Hermit restarts to open “{name}”. Every network has its own address, contacts and "
+    "messages. Those of “{current}” are kept and appear again when you switch back."
+)
+NO_PRIVATE_NETWORK = (
+    "You have no private network yet. Create one, or join the network of somebody you know."
+)
+RESTART_NOW = "Restart now"
+LOCAL_ONLY_NOTE = (
+    "Hermit uses no TCP connection here. This is not an isolated network: messages are "
+    "encrypted, but anybody on the local network can take part, and another Reticulum node on it "
+    "may forward traffic to other networks. Only a private network is protected with a password."
+)
+LOCAL_ONLY_TITLE = "Create a Local Only profile"
+LOCAL_ONLY_TEXT = (
+    "Hermit creates a separate identity with its own address and contacts, and uses only local "
+    "network interfaces with it."
+)
+CREATE_AND_SWITCH = "Create and switch"
+
+# Private networks
+CREATE_PRIVATE_NETWORK = "Create Private Network"
+JOIN_PRIVATE_NETWORK = "Join Private Network"
+PRIVATE_IDENTITY_NOTE = (
+    "Hermit creates a separate identity with a new address for this network. It is not linked to "
+    "your other profiles."
+)
+NETWORK_NAME = "Network display name"
+NETWORK_NAME_HINT = "For example: Friends"
+NETWORK_ID = "Network identifier"
+NETWORK_ID_HINT = "All members need exactly this identifier. It is not a secret."
+NEW_NETWORK_ID = "Generate another identifier"
+NETWORK_PASSWORD = "Network password"
+CONFIRM_PASSWORD = "Confirm password"
+GENERATE_PASSWORD = "Generate password"
+PASSWORD_HINT = "At least 12 characters. A generated password is much harder to guess."
+PASSWORDS_DIFFER = "The two passwords are not the same."
+CONNECTION_TYPE = "Connection type"
+LAN_NETWORK = "Private Local Network"
+LAN_NETWORK_HINT = "For members on the same Wi-Fi or Ethernet network."
+HOST_NETWORK = "Host Private TCP Network"
+HOST_NETWORK_HINT = "The others connect to this computer. It has to be on while they write."
+JOIN_TCP_NETWORK = "Private TCP Network"
+JOIN_TCP_NETWORK_HINT = "Connect to the computer that hosts the network."
+LISTEN_ADDRESS = "Listen address"
+LISTEN_PORT = "Port"
+ENABLE_HOSTING = "Enable hosting"
+ENABLE_HOSTING_HINT = "Hermit only accepts connections while this is switched on."
+LOOPBACK_ADAPTER = "Only this computer"
+ALL_ADAPTERS = "All adapters (not recommended)"
+HOSTING_REACH = (
+    "Others must be able to reach this address. Hermit does not change your firewall or router. "
+    "Behind a home router or a provider with shared addresses (CGNAT), use a VPN that connects "
+    "all members, and choose its address here."
+)
+YOUR_NAME_HERE = "Your name in this network"
+CREATE_NETWORK_CONFIRM = "Create network"
+SAVE_NETWORK = "Save network profile"
+CONNECT = "Connect"
+JOIN_NOTE = (
+    "Ask the owner of the network for these values. Hermit can only check the password after "
+    "another member has been reached."
+)
+
+NETWORK_CREATED = "“{name}” is ready"
+NETWORK_CREATED_TEXT = (
+    "Give these details to everybody who should join. Send the password in another way than the "
+    "rest, and not through a public chat. Whoever has it can join and can pass it on."
+)
+COPY_DETAILS = "Copy connection details"
+ADDRESS_OF_HOST = "(the address of the computer that hosts the network)"
+COPY_PASSWORD = "Copy password"
+COPIED_SHORT = "Copied"
+LATER = "Later"
+
+NETWORK_NAME_ROW = "Network"
+ROLE = "Role"
+ROLES = {
+    ConnectionType.LAN: "Member on the local network",
+    ConnectionType.TCP_HOST: "Host: other members connect to this computer",
+    ConnectionType.TCP_CLIENT: "Client: connected to the host of the network",
+}
+CHANGE_PASSWORD = "Change password"
+CHANGE_PASSWORD_TITLE = "Change Network Password"
+CHANGE_PASSWORD_TEXT = (
+    "Every other member has to enter the new password too. Until then they cannot exchange "
+    "messages with you in this network. This is the only way to remove somebody who knows the "
+    "old one. Hermit does not send the password to anybody."
+)
+ENTER_PASSWORD = "Enter password"
+ENTER_PASSWORD_TITLE = "Enter Network Password"
+ENTER_PASSWORD_TEXT = "Use this if the owner of the network has given you another password."
+REJOIN_TEXT = "You have left this network. Enter its password to use it again."
+PASSWORD_SAVED = "The password was saved."
+LEAVE_NETWORK = "Leave Network"
+LEAVE_TITLE = "Leave “{name}”?"
+LEAVE_TEXT = (
+    "Hermit disconnects from this network and forgets its password. Your identity, contacts and "
+    "messages of this network stay on this device. Other members are not told."
+)
+LEAVE_ACTIVE_TEXT = " Hermit then restarts and stays disconnected until you open another network."
+LEAVE_DELETE = "Also delete identity, contacts and messages of this network permanently"
+OPEN_PROFILE = "Open"
+RENAME_PROFILE = "Rename"
+DELETE_PROFILE = "Delete"
+DELETE_PROFILE_TITLE = "Delete “{name}”?"
+DELETE_PROFILE_TEXT = (
+    "The identity, the contacts and all messages of this network are permanently deleted from "
+    "this device. Nobody can restore them, and you can never use this address again."
+)
+DELETE_ACTIVE_PROFILE_TEXT = " Hermit then restarts and opens “{name}”."
+CURRENTLY_OPEN = "open now"
+HAS_LEFT = "left"
+CLOSE = "Close"
+NODES_NEARBY = "Local nodes"
+MEMBERS_CONNECTED = "Verified members connected"
+CONNECTIONS = "Open connections"
+REJECTED = "Connections with wrong access data"
+PROFILE_DIRECTORY = "Profile directory"
+
 LAN_ENABLE = "Enable local network discovery"
 LAN_HINT = "Finds other Reticulum nodes on the same Wi-Fi or Ethernet network."
 TCP_ENABLE = "Enable TCP connection"
@@ -130,6 +284,12 @@ EXPERIMENTAL = (
 CANNOT_START = "Hermit cannot start"
 STARTING = "Hermit is starting"
 STILL_STARTING = "Opening your profile…"
+QUIT = "Quit"
+OPEN_PUBLIC_PROFILE = "Open Public Reticulum"
+OPEN_PUBLIC_QUESTION = (
+    "You can open the profile “Public Reticulum” instead. It uses the public network with your "
+    "public identity."
+)
 UNEXPECTED_ERROR = "Something unexpected went wrong. Details are in the log file."
 
 _HEADLINES = {
@@ -138,6 +298,9 @@ _HEADLINES = {
     NetworkState.TCP_CONNECTING: "TCP connecting",
     NetworkState.TCP_CONNECTED: "TCP connected",
     NetworkState.TCP_DISCONNECTED: "TCP disconnected",
+    NetworkState.HOSTING: "Hosting, nobody connected yet",
+    NetworkState.PRIVATE_VERIFIED: "Private network connected",
+    NetworkState.PRIVATE_NOT_VERIFIED: "Private network not verified",
     NetworkState.UNAVAILABLE: "Network unavailable",
     NetworkState.ERROR: "Network error",
 }
@@ -145,7 +308,14 @@ PREPARING_ADDRESS = "Preparing your address. This happens once."
 
 
 def network_headline(status: NetworkStatus) -> str:
-    return _HEADLINES[status.headline]
+    headline = status.headline
+    if status.mode is NetworkMode.PRIVATE and headline is NetworkState.TCP_CONNECTED:
+        return "TCP connected, checking network"
+    if headline is NetworkState.PRIVATE_NOT_VERIFIED and status.tcp.state is TcpState.CONNECTED:
+        return "TCP connected — private network not verified"
+    if headline is NetworkState.HOSTING and status.host.clients:
+        return "Hosting, no verified member"
+    return _HEADLINES[headline]
 
 
 def network_detail(status: NetworkStatus) -> str:
@@ -157,6 +327,8 @@ def network_detail(status: NetworkStatus) -> str:
         return status.error
     if status.has_interface and not status.address_ready:
         return PREPARING_ADDRESS
+    if status.mode is NetworkMode.PRIVATE:
+        return _private_detail(status)
     parts = []
     if headline is NetworkState.TCP_CONNECTED and status.tcp.endpoint:
         parts.append(status.tcp.endpoint)
@@ -174,6 +346,67 @@ def network_detail(status: NetworkStatus) -> str:
             or "No connection is enabled"
         )
     return " · ".join(parts)
+
+
+def _private_detail(status: NetworkStatus) -> str:
+    """Never says more about the password than what another member has proven."""
+    host, tcp, lan = status.host, status.tcp, status.lan
+    if host.enabled:
+        if not host.listening:
+            return host.problem or "Starting to listen"
+        if host.members:
+            return f"{members(host.members)} connected"
+        if host.rejected:
+            return "Somebody connected with a wrong identifier or password"
+        return f"Listening on {host.endpoint}"
+    if status.membership is Membership.NOT_VERIFIED:
+        return "No answer. The identifier or the password may be wrong"
+    if tcp.state is TcpState.CONNECTED:
+        return tcp.endpoint or ""
+    if tcp.state is not TcpState.DISABLED:
+        return tcp.last_error or tcp.endpoint or ""
+    if lan.active:
+        return lan_peers(lan.peers)
+    if lan.enabled:
+        return lan.problem or "Starting local network"
+    return "Hosting is switched off"
+
+
+def members(count: int) -> str:
+    return "1 member" if count == 1 else f"{count} members"
+
+
+def profile_detail(profile: NetworkProfile, *, is_open: bool) -> str:
+    """The second line of a network profile in a list."""
+    parts = [MODES[profile.mode]]
+    if profile.connection is ConnectionType.LAN:
+        parts.append("local network")
+    elif profile.endpoint:
+        is_host = profile.connection is ConnectionType.TCP_HOST
+        parts.append(f"{'host' if is_host else 'client of'} {profile.endpoint}")
+    if profile.state is ProfileState.LEFT:
+        parts.append(HAS_LEFT)
+    if is_open:
+        parts.append(CURRENTLY_OPEN)
+    return " · ".join(parts)
+
+
+def connection_details(profile: NetworkProfile) -> str:
+    """What other people need to join, except for the password."""
+    lines = [
+        f"Private network for Hermit: {profile.display_name}",
+        f"Network identifier: {profile.network_id}",
+    ]
+    if profile.endpoint:
+        is_specific = profile.host not in ("0.0.0.0", "::")
+        lines += [
+            f"Connection type: {JOIN_TCP_NETWORK}",
+            f"Hostname or IP address: {profile.host if is_specific else ADDRESS_OF_HOST}",
+            f"Port: {profile.port}",
+        ]
+    else:
+        lines.append(f"Connection type: {LAN_NETWORK}")
+    return "\n".join([*lines, "Password: sent separately"])
 
 
 def lan_peers(count: int) -> str:

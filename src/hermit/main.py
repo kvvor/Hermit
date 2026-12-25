@@ -13,9 +13,11 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from hermit import APP_NAME, DISPLAY_VERSION, resources
-from hermit.config.paths import AppPaths
+from hermit.config.paths import AppPaths, ProfileLock
 from hermit.config.start_preferences import read_preferences
 from hermit.core.errors import HermitError
+from hermit.models.network_profile import PUBLIC_PROFILE_ID
+from hermit.restart import start_again
 from hermit.ui import strings, theme
 from hermit.ui.startup import Startup
 from hermit.utils.logging_config import install_exception_hooks
@@ -23,6 +25,10 @@ from hermit.utils.logging_config import install_exception_hooks
 # Do not import anything here that loads Reticulum. The start animation has to appear first.
 if TYPE_CHECKING:
     from hermit.ui.main_window import MainWindow
+
+
+#: Exit code of the event loop if the user has chosen the public profile after an error.
+_OPEN_PUBLIC_PROFILE = 3
 
 
 def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -64,18 +70,50 @@ def main(argv: Sequence[str] | None = None) -> int:
     _allow_ctrl_c(qt)
     try:
         startup.begin()
-        return qt.exec()
+        exit_code = qt.exec()
     finally:
         startup.close()
+    # Now the profile is closed and unlocked.
+    if exit_code == _OPEN_PUBLIC_PROFILE:
+        _select_public_profile(paths)
+    elif not startup.restart_requested:
+        return exit_code
+    start_again(sys.argv[1:] if argv is None else argv)
+    return 0
 
 
-def _show_start_error(message: str) -> None:
-    """Explain why Hermit cannot start, then end with exit code 1."""
-    from hermit.ui.dialogs import show_error
+def _show_start_error(message: str, has_choice: bool) -> None:
+    """Explain why Hermit cannot start, then end with exit code 1.
+
+    The user may open the public profile if another one failed. This is never automatic, because
+    somebody who chose a private network does not expect to be connected to the public one.
+    """
+    from hermit.ui.dialogs import ask_after_error, show_error
 
     QApplication.setQuitOnLastWindowClosed(False)  # It would end with exit code 0.
-    show_error(None, strings.CANNOT_START, message)
+    if not has_choice:
+        show_error(None, strings.CANNOT_START, message)
+    elif ask_after_error(
+        strings.CANNOT_START, message, strings.OPEN_PUBLIC_QUESTION, strings.OPEN_PUBLIC_PROFILE
+    ):
+        QApplication.exit(_OPEN_PUBLIC_PROFILE)
+        return
     QApplication.exit(1)
+
+
+def _select_public_profile(paths: AppPaths) -> None:
+    from hermit.core.profile_service import ProfileService
+
+    lock = ProfileLock(paths.lock_file)
+    lock.acquire()
+    try:
+        profiles = ProfileService(paths)
+        try:
+            profiles.select(PUBLIC_PROFILE_ID)
+        finally:
+            profiles.close()
+    finally:
+        lock.release()
 
 
 def _report_unexpected_errors(window: "MainWindow") -> None:

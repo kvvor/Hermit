@@ -8,7 +8,8 @@ from PySide6.QtCore import QObject, Qt, Signal, Slot
 
 from hermit.config.paths import AppPaths
 from hermit.config.settings import Preferences
-from hermit.core.errors import HermitError
+from hermit.core.errors import HermitError, ProfileInUseError
+from hermit.models.network_profile import PUBLIC_PROFILE_ID
 from hermit.ui import strings
 from hermit.ui.appearance import Appearance
 from hermit.ui.splash_screen import SplashScreen
@@ -32,11 +33,12 @@ class Startup(QObject):
     window_created = Signal(object)
     #: The main window is completely visible.
     completed = Signal()
-    #: The start failed. Carries a message for the user.
-    failed = Signal(str)
+    #: The start failed. Carries a message for the user, and whether the public profile could be
+    #: opened instead. Hermit never does that without a question.
+    failed = Signal(str, bool)
 
     _opened = Signal()
-    _open_failed = Signal(str)
+    _open_failed = Signal(str, bool)
 
     def __init__(self, paths: AppPaths, preferences: Preferences, *, debug: bool = False) -> None:
         super().__init__()
@@ -45,6 +47,8 @@ class Startup(QObject):
         self._is_open = False
         self._is_closing = False
         self._has_failed = False
+        #: The user wants to use another network, which needs a new process.
+        self.restart_requested = False
         self.window: MainWindow | None = None
         self.splash: SplashScreen | None = None
         self._thread = threading.Thread(target=self._open, name="hermit-startup", daemon=True)
@@ -84,12 +88,18 @@ class Startup(QObject):
                 app.start()
         except HermitError as exc:
             log.error("Start failed: %s", type(exc).__name__)
-            self._open_failed.emit(exc.user_message)
+            # If another Hermit is running, the other profile cannot be opened either.
+            has_choice = self._uses_other_profile and not isinstance(exc, ProfileInUseError)
+            self._open_failed.emit(exc.user_message, has_choice)
         except Exception:
             log.exception("Start failed")
-            self._open_failed.emit(strings.UNEXPECTED_ERROR)
+            self._open_failed.emit(strings.UNEXPECTED_ERROR, self._uses_other_profile)
         else:
             self._opened.emit()
+
+    @property
+    def _uses_other_profile(self) -> bool:
+        return self._preferences.active_profile != PUBLIC_PROFILE_ID
 
     def _create_application(self, kind: "type[HermitApplication]") -> "HermitApplication":
         return kind(self._paths, debug=self._debug, log_to_file=True)
@@ -116,7 +126,8 @@ class Startup(QObject):
         except Exception as exc:  # Otherwise the animation would wait for the window forever.
             log.exception("The main window could not be created")
             known = isinstance(exc, HermitError)
-            self._on_failed(exc.user_message if known else strings.UNEXPECTED_ERROR)
+            message = exc.user_message if known else strings.UNEXPECTED_ERROR
+            self._on_failed(message, self._uses_other_profile)
             return
         if self.window is None or self.window.isVisible():
             return
@@ -133,6 +144,7 @@ class Startup(QObject):
         assert self._app is not None
         grain = self._app.preferences.grain_enabled
         self.window = MainWindow(self._app, Appearance(grain=grain))
+        self.window.restart_requested.connect(self._on_restart_requested)
         self.window_created.emit(self.window)
 
     @Slot()
@@ -140,10 +152,14 @@ class Startup(QObject):
         self.splash = None
         self.completed.emit()
 
-    @Slot(str)
-    def _on_failed(self, message: str) -> None:
+    @Slot()
+    def _on_restart_requested(self) -> None:
+        self.restart_requested = True
+
+    @Slot(str, bool)
+    def _on_failed(self, message: str, has_choice: bool) -> None:
         self._has_failed = True
         if self.splash is not None:
             self.splash.dismiss()
             self.splash = None
-        self.failed.emit(message)
+        self.failed.emit(message, has_choice)

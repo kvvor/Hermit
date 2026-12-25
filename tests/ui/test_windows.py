@@ -264,7 +264,7 @@ def test_selection_by_a_screen_reader_opens_the_page(window, app, qtbot):
     settings = dialog(window, SettingsDialog)
     sections = settings.sections
     sections.selectionModel().select(sections.model().index(NETWORK, 0), select)
-    assert settings.tcp_checkbox.isVisible()
+    assert settings.network.tcp_checkbox.isVisible()
 
 
 def test_everything_can_be_reached_with_the_tab_key(window, app, qtbot):
@@ -481,20 +481,21 @@ def test_settings_are_saved_and_a_restart_is_announced(window, app, qtbot):
     assert app.profile.display_name == "New name"
 
     settings.sections.setCurrentRow(NETWORK)
-    assert not settings.host_input.isEnabled()
-    assert settings.restart_notice.isHidden()
-    settings.tcp_checkbox.setChecked(True)
-    settings.host_input.setText("not a host")
-    settings.port_input.setText("4242")
-    settings.apply_button.click()
-    assert "hostname" in settings.network_note.text()
+    network = settings.network
+    assert not network.host_input.isEnabled()
+    assert network.restart_notice.isHidden()
+    network.tcp_checkbox.setChecked(True)
+    network.host_input.setText("not a host")
+    network.port_input.setText("4242")
+    network.apply_button.click()
+    assert "hostname" in network.network_note.text()
     assert not app.settings.current.tcp_enabled
 
-    settings.host_input.setText("node.example.org")
-    settings.apply_button.click()
+    network.host_input.setText("node.example.org")
+    network.apply_button.click()
     assert app.settings.current.tcp_enabled
     assert app.settings.current.tcp_port == 4242
-    assert not settings.restart_notice.isHidden()
+    assert not network.restart_notice.isHidden()
 
     settings.grain_checkbox.setChecked(False)
     assert not app.preferences.grain_enabled
@@ -505,14 +506,15 @@ def test_settings_are_saved_and_a_restart_is_announced(window, app, qtbot):
 def test_announce_is_only_offered_when_it_can_work(window, app, qtbot):
     window.open_settings()
     settings = dialog(window, SettingsDialog)
-    assert not settings.announce_button.isEnabled()
+    network = settings.network
+    assert not network.announce_button.isEnabled()
     connected = TcpStatus(TcpState.CONNECTED, "x:1")
     settings.set_status(NetworkStatus(phase=NetworkPhase.RUNNING, tcp=connected))
-    assert not settings.announce_button.isEnabled()
-    assert settings.announce_note.text() == strings.PREPARING_ADDRESS
+    assert not network.announce_button.isEnabled()
+    assert network.announce_note.text() == strings.PREPARING_ADDRESS
     settings.set_status(running(tcp=connected))
-    assert settings.announce_button.isEnabled()
-    assert settings.announce_note.text() == ""
+    assert network.announce_button.isEnabled()
+    assert network.announce_note.text() == ""
 
 
 def test_held_back_messages_are_mentioned(window, app, qtbot):

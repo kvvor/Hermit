@@ -151,3 +151,23 @@ class OfflineApplication(HermitApplication):
         self.network_configs.append(config)
         self.contacts.attach(self.transport)
         self.messaging.attach(self.transport)
+
+
+class Restarts:
+    """Opens the selected profile again and again, as every start of Hermit does."""
+
+    def __init__(self, paths: AppPaths) -> None:
+        self._paths = paths
+        self._running: OfflineApplication | None = None
+
+    def open(self) -> OfflineApplication:
+        self.close()
+        self._running = app = OfflineApplication(self._paths)
+        app.open()
+        if app.needs_profile:
+            app.create_profile("Me")
+        return app
+
+    def close(self) -> None:
+        if self._running is not None:
+            self._running.close()

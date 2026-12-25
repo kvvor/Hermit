@@ -21,7 +21,9 @@ from hermit.ui.components.widgets import label, push_button, set_style_property
 from hermit.utils.validation import MAX_NAME_LENGTH, normalize_address
 
 
-class _Dialog(QDialog):
+class BaseDialog(QDialog):
+    """A modal dialog with a heading. Buttons are added last."""
+
     def __init__(self, parent: QWidget | None, title: str, width: int = 420) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -34,20 +36,20 @@ class _Dialog(QDialog):
         self.body.addWidget(label(title, "title", wrap=True))
         self.body.addSpacing(10)
 
-    def add_buttons(self, confirm: QPushButton) -> None:
+    def add_buttons(self, confirm: QPushButton, *others: QPushButton) -> None:
         self.confirm_button = confirm
         self.cancel_button = push_button(strings.CANCEL)
         self.cancel_button.clicked.connect(self.reject)
         row = QHBoxLayout()
         row.setSpacing(8)
         row.addStretch()
-        row.addWidget(self.cancel_button)
-        row.addWidget(confirm)
+        for button in (self.cancel_button, *others, confirm):
+            row.addWidget(button)
         self.body.addSpacing(12)
         self.body.addLayout(row)
 
 
-class ContactDialog(_Dialog):
+class ContactDialog(BaseDialog):
     """Adds or renames a contact.
 
     ``save`` receives the name and the address text. If it raises a :class:`HermitError`, the
@@ -120,7 +122,7 @@ class ContactDialog(_Dialog):
         self.accept()
 
 
-class ConfirmDialog(_Dialog):
+class ConfirmDialog(BaseDialog):
     """Asks before something that cannot simply be undone. Cancel has the focus."""
 
     #: Carries the state of the optional checkbox.
@@ -154,7 +156,23 @@ class ConfirmDialog(_Dialog):
 
 def show_error(parent: QWidget | None, title: str, text: str) -> None:
     """Show an error and wait. Used before the main window exists and for failed actions."""
+    _error_box(parent, title, text).exec()
+
+
+def ask_after_error(title: str, text: str, question: str, action: str) -> bool:
+    """Show an error that has one way out. Return whether the user has chosen it."""
+    box = _error_box(None, title, text)
+    box.setInformativeText(question)
+    close = box.addButton(strings.QUIT, QMessageBox.ButtonRole.RejectRole)
+    chosen = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+    box.setDefaultButton(close)
+    box.setEscapeButton(close)
+    box.exec()
+    return box.clickedButton() is chosen
+
+
+def _error_box(parent: QWidget | None, title: str, text: str) -> QMessageBox:
     box = QMessageBox(QMessageBox.Icon.Critical, title, text, parent=parent)
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    box.exec()
+    return box

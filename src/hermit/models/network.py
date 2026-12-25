@@ -55,6 +55,14 @@ class NetworkState(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class ListenAddress:
+    """An address of this computer on which a private network can be hosted."""
+
+    address: str
+    adapter: str
+
+
+@dataclass(frozen=True, slots=True)
 class LanStatus:
     enabled: bool = False
     #: The interface is listening. This does not mean that anyone else is reachable.

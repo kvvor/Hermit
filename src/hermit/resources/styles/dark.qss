@@ -15,14 +15,25 @@ QToolTip {
 QLabel[role="brand"] { font-size: 20px; font-weight: 600; }
 QLabel[role="hero"] { font-size: 22px; font-weight: 600; }
 QLabel[role="title"] { font-size: 18px; font-weight: 600; }
+QLabel[role="section"] { font-size: 14px; font-weight: 600; }
 QLabel[role="contact"] { font-size: 15px; font-weight: 600; }
 QLabel[role="field"] { font-size: 12px; color: @text_secondary; }
 QLabel[role="secondary"] { color: @text_secondary; }
 QLabel[role="small"] { font-size: 12px; color: @text_secondary; }
+QLabel[role="network"] { font-size: 12px; font-weight: 600; }
+QLabel[role="tag"] {
+    font-size: 11px; color: @text_secondary;
+    border: 1px solid @border; border-radius: 5px; padding: 0 5px;
+}
+QLabel[role="tag"][private="true"] { color: @accent_bright; border-color: @accent_muted; background: @selected; }
 QLabel[role="day"] { font-size: 11px; color: @text_muted; }
 QLabel[role="mono"] { font-family: @mono_families; font-size: 12px; color: @text_secondary; }
 QLabel[role="address"] {
     font-family: @mono_families; font-size: 13px; color: @text;
+    background: @surface; border: 1px solid @border_subtle; border-radius: 8px; padding: 10px 12px;
+}
+QLabel[role="details"] {
+    font-size: 12px; color: @text;
     background: @surface; border: 1px solid @border_subtle; border-radius: 8px; padding: 10px 12px;
 }
 QLabel[role="error"] { font-size: 12px; color: @error; }
@@ -103,6 +114,37 @@ QCheckBox::indicator {
 QCheckBox::indicator:hover { border-color: @accent; }
 QCheckBox::indicator:checked { background: @accent; border-color: @accent; image: url("@icons/check-on-accent.svg"); }
 QCheckBox:focus { color: @accent_bright; }
+
+QRadioButton { spacing: 10px; padding: 3px 0; }
+QRadioButton::indicator {
+    width: 16px; height: 16px; border-radius: 9px;
+    border: 1px solid @accent_muted; background: @surface;
+}
+QRadioButton::indicator:hover { border-color: @accent; }
+QRadioButton::indicator:checked { border-color: @accent; image: url("@icons/radio-on.svg"); }
+QRadioButton:focus { color: @accent_bright; }
+QCheckBox:disabled, QRadioButton:disabled { color: @text_muted; }
+
+/* The same look as a text field */
+QComboBox {
+    background: @surface; border: 1px solid @border; border-radius: 8px;
+    padding: 8px 10px; selection-background-color: @accent_muted; selection-color: @text;
+    combobox-popup: 0;
+}
+QComboBox:hover { border-color: @accent_secondary; }
+QComboBox:focus, QComboBox:on { border-color: @border_focus; background: @surface_secondary; }
+QComboBox:disabled { color: @text_muted; border-color: @border_subtle; }
+QComboBox[invalid="true"] { border-color: @error; }
+QComboBox::drop-down { width: 30px; border: none; background: transparent; }
+QComboBox::down-arrow { image: url("@icons/chevron-down.svg"); width: 16px; height: 16px; }
+QComboBox::down-arrow:disabled { image: url("@icons/chevron-down-disabled.svg"); }
+QComboBox QLineEdit { background: transparent; border: none; border-radius: 0; padding: 0; }
+QComboBox QAbstractItemView, QListView#suggestions {
+    background: @surface_elevated; border: 1px solid @border; border-radius: 0; padding: 4px;
+    outline: none;
+}
+QComboBox QAbstractItemView::item { min-height: 28px; padding: 0 8px; border-radius: 4px; }
+QComboBox QAbstractItemView::item:selected { background: @pressed; color: @text; }
 
 /* Lists and scrolling */
 QListView { background: transparent; border: none; outline: none; }
