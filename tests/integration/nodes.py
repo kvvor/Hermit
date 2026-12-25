@@ -161,6 +161,7 @@ class Agent:
         self.events: list[dict] = []
         self._replies: dict[int, dict] = {}
         self._noise: list[str] = []
+        self._written: set[str] = set()
         self._process = subprocess.Popen(
             [sys.executable, str(HERE / "agent.py"), str(data_dir), *map(str, options)],
             stdin=subprocess.PIPE,
@@ -194,6 +195,8 @@ class Agent:
             self._changed.notify_all()
 
     def call(self, path: str, *arguments: object, **options: object) -> object:
+        if path.endswith("messages.send") or path == "messaging.send":
+            self._written.add(str(arguments[1]))
         number = next(self._ids)
         request = {"id": number, "call": path, "args": arguments, "kwargs": options}
         assert self._process.stdin is not None
@@ -314,6 +317,19 @@ class Agent:
         if self._process.poll() is None:
             self._process.kill()
             self._process.wait()
+
+
+def check_logs(agents: list[Agent], *secrets: str) -> None:
+    """No log of these programs may contain a password or the text of a message."""
+    texts = {text for agent in agents for text in agent._written if " " in text}
+    for directory in {agent.data_dir for agent in agents}:
+        logs = [file for file in directory.rglob("*.log*") if file.is_file()]
+        assert logs, f"{directory.name} has not written a log"
+        for file in logs:
+            content = file.read_text("utf-8")
+            # The assertion must not print the log or the secret again.
+            leaked = [value for value in (*secrets, *texts) if value in content]
+            assert not leaked, f"{file.name} of {directory.name} contains {leaked}"
 
 
 def copy_profile(source: Path, target: Path) -> None:

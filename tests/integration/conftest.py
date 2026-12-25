@@ -12,6 +12,7 @@ from nodes import (
     Nodes,
     PlainNode,
     Program,
+    check_logs,
     copy_profile,
     free_port,
     use_prepared_identity,
@@ -90,6 +91,7 @@ class Private:
         self.directory, self.prepared = directory, prepared
         self.port = free_port()
         self._agents: list[Agent] = []
+        self._passwords: set[str] = set()
 
     def join(self, name: str, *, password: str = PASSWORD, port: int | None = None) -> Path:
         """Save access data for the host on this computer, and select the new profile."""
@@ -99,6 +101,7 @@ class Private:
         return self._create(name, password, self.port, is_host=True)
 
     def _create(self, name: str, password: str, port: int, *, is_host: bool) -> Path:
+        self._passwords.add(password)
         data_dir = self.directory / name
         paths = AppPaths(data_dir)
         paths.create_directories()
@@ -126,6 +129,8 @@ class Private:
     def stop_all(self) -> None:
         for agent in self._agents:
             agent.kill()
+        if self._agents:
+            check_logs(self._agents, PASSWORD, *self._passwords)
 
 
 @pytest.fixture
@@ -149,6 +154,8 @@ def public(tmp_path, prepared, hub):
     yield start
     for agent in agents:
         agent.kill()
+    if agents:
+        check_logs(agents)
 
 
 @pytest.fixture
