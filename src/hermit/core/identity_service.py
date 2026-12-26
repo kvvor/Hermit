@@ -132,3 +132,33 @@ def _write_new_file(path: Path, content: bytes) -> None:
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+
+
+# --- Keys of other users --------------------------------------------------------------------------
+
+
+def address_of_key(public_key: bytes) -> str:
+    """Return the LXMF address that belongs to a public key. Raises ``ValueError``."""
+    return delivery_address(identity_of_key(public_key))
+
+
+def fingerprint_of_key(public_key: bytes) -> str:
+    """Return the hash with which Reticulum identifies a public key."""
+    return identity_of_key(public_key).hash.hex()
+
+
+def identity_of_key(public_key: bytes) -> RNS.Identity:
+    """Return an identity that can encrypt and check signatures, but nothing else."""
+    if len(public_key) != _KEY_BYTES:
+        raise ValueError("wrong public key length")
+    identity = RNS.Identity(create_keys=False)
+    if not identity.load_public_key(public_key):
+        raise ValueError("invalid public key")
+    return identity
+
+
+def is_signed_by(public_key: bytes, signature: bytes, data: bytes) -> bool:
+    try:
+        return bool(identity_of_key(public_key).validate(signature, data))
+    except (ValueError, KeyError):
+        return False
