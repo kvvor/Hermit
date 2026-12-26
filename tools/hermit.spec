@@ -1,6 +1,8 @@
 # PyInstaller specification. Use tools/build_windows.ps1, which also tests the result.
 # ruff: noqa: F821 - PyInstaller defines Analysis, PYZ, EXE, COLLECT and SPECPATH.
 
+import os
+import re
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
@@ -15,6 +17,11 @@ from PyInstaller.utils.win32.versioninfo import (
 )
 
 import hermit
+
+# PyInstaller also looks for libraries in every directory of PATH, and would copy whatever another
+# program on this computer has put there. Only Python, its packages and Windows are allowed.
+system = Path(os.environ["SystemRoot"])
+os.environ["PATH"] = os.pathsep.join([str(system / "System32"), str(system)])
 
 ROOT = Path(SPECPATH).parent
 PACKAGE = ROOT / "src" / "hermit"
@@ -31,11 +38,12 @@ for package in ("RNS", "LXMF"):
 # The metadata directories also contain the licence texts.
 for distribution in (
     "rns", "lxmf", "PySide6_Essentials", "shiboken6", "platformdirs", "cryptography", "cffi",
-    "pyserial",
+    "pyserial", "python-socks", "zxing-cpp",
 ):  # fmt: skip
     datas += copy_metadata(distribution)
 
-numbers = (0, 2, 0, 1)
+numbers = tuple(int(number) for number in re.findall(r"\d+", hermit.__version__))
+assert len(numbers) == 4, "major, minor, patch and the number of the alpha version"
 version_info = VSVersionInfo(
     ffi=FixedFileInfo(filevers=numbers, prodvers=numbers),
     kids=[

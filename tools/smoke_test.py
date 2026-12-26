@@ -21,6 +21,7 @@ from PySide6.QtGui import QGuiApplication
 from hermit import APP_NAME
 from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
+from hermit.core.network_policy import NetworkPolicy
 from hermit.ui.strings import STARTING
 
 WM_CLOSE = 0x0010
@@ -122,7 +123,7 @@ def main() -> None:
     app.open()
     address = app.create_profile("Smoke test").lxmf_address
     app.update_settings(lan_enabled=False)
-    app._start_services()
+    app._start_services(NetworkPolicy.for_profile(app.network_profile))
     app.contacts.add("Алиса", CONTACT)
     app.messaging.send(CONTACT, "Привет 🌲")
     app.close()
@@ -136,7 +137,7 @@ def main() -> None:
 
     app = HermitApplication(paths)
     app.open()
-    app._start_services()
+    app._start_services(NetworkPolicy.for_profile(app.network_profile))
     try:
         stored = [message.content for message in app.messaging.history(CONTACT, 10)]
         if app.profile.lxmf_address != address or stored != ["Привет 🌲"]:
