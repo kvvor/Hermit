@@ -204,6 +204,12 @@ def test_logs_never_contain_complete_addresses():
     assert "b7d86c…" in text and "2026-12-24" in text
 
 
+def test_logs_never_contain_onion_addresses_or_invitations():
+    onion = "2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion"
+    text = redact(f"TCPInterface[x/{onion}:4242] and hermit://join/AXsibiI6InRlc3QifQ_-x done")
+    assert text == "TCPInterface[x/2gzyxa….onion:4242] and hermit://… done"
+
+
 # --- Parsing of real LXMF messages --------------------------------------------------------
 
 

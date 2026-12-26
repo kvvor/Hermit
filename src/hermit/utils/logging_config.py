@@ -11,15 +11,19 @@ from pathlib import Path
 #: print addresses, message hashes and tickets this way.
 _LONG_HEX = re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}:?){8,}(?![0-9a-fA-F])")
 _KEPT_DIGITS = 6
+_ONION = re.compile(r"([a-z2-7]{6})[a-z2-7]{50}(?=\.onion)", re.IGNORECASE)
+#: An invitation is a password. Not even a part of it is logged.
+_INVITATION = re.compile(r"hermit://\S+", re.IGNORECASE)
 
 
 def redact(text: str) -> str:
-    """Shorten every long hexadecimal value so that logs do not expose full addresses."""
+    """Shorten addresses and other long values, and remove invitations."""
 
     def shorten(match: re.Match[str]) -> str:
         return match.group(0).replace(":", "")[:_KEPT_DIGITS] + "…"
 
-    return _LONG_HEX.sub(shorten, text)
+    text = _INVITATION.sub("hermit://…", text)
+    return _LONG_HEX.sub(shorten, _ONION.sub(r"\1…", text))
 
 
 class RedactingFormatter(logging.Formatter):

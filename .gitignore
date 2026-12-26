@@ -61,3 +61,9 @@ credentials/
 *.credential
 *.db.backup*
 *.db.v*.bak
+
+# Tor, downloaded and verified by tools/fetch_tor.py
+/vendor/
+
+# Release archives
+/releases/

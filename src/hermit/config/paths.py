@@ -71,6 +71,11 @@ class AppPaths:
         return self.root
 
     @property
+    def tor_dir(self) -> Path:
+        """Files of the Tor process. Only one profile is open at a time, so they can share it."""
+        return self.home / "tor"
+
+    @property
     def log_file(self) -> Path:
         return self.home / "logs" / "hermit.log"
 

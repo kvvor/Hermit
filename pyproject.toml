@@ -16,6 +16,10 @@ dependencies = [
     "lxmf>=1.3.2,<1.4",
     "PySide6-Essentials>=6.12,<6.13",
     "platformdirs>=4.3,<5",
+    # Connections through the SOCKS port of Tor. It has no dependencies of its own.
+    "python-socks>=3.2,<4",
+    # Creates and reads the QR codes of invitations. It has no dependencies of its own.
+    "zxing-cpp>=3.2.2,<4",
 ]
 
 [project.optional-dependencies]
@@ -37,6 +41,7 @@ where = ["src"]
 hermit = [
     "resources/styles/*.qss",
     "resources/icons/*.svg",
+    "resources/*.json",
     "resources/network/*.json",
     "resources/brand/*",
     "resources/brand/splash/*",
@@ -45,11 +50,13 @@ hermit = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers"
+# The public Tor network is only used if somebody asks for it: pytest -m tor
+addopts = "-ra --strict-markers -m 'not tor'"
 pythonpath = ["tests"]
 qt_api = "pyside6"
 markers = [
     "network: starts real Reticulum processes on the loopback interface",
+    "tor: needs an Internet connection and uses the public Tor network",
 ]
 
 [tool.ruff]

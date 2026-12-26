@@ -1,0 +1,42 @@
+{
+  "version": "16.0.4",
+  "tor": "0.4.9.18",
+  "released": "2026-12-08",
+  "archive": "tor-expert-bundle-windows-x86_64-16.0.4.tar.gz",
+  "sources": [
+    "https://dist.torproject.org/torbrowser/16.0.4/",
+    "https://archive.torproject.org/tor-package-archive/torbrowser/16.0.4/"
+  ],
+  "sha256": "a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9",
+  "signing_key": "EF6E286DDA85EA2A4BA7DE684E2C6E8793298290",
+  "files": {
+    "tor.exe": {
+      "from": "tor/tor.exe",
+      "sha256": "67a4e82af0ff88e04d0cda06d185ce9f140001f182d485295f6e0442925abf43"
+    },
+    "geoip": {
+      "from": "data/geoip",
+      "sha256": "7a86edc26ee017a58775a5370b0d27274203288c860134aae23b7fc6ca35801b"
+    },
+    "geoip6": {
+      "from": "data/geoip6",
+      "sha256": "f0ebeade3ff4859d5508654417be7dfd6e93c6570f9aa491399a95c46199e263"
+    },
+    "licenses/tor.txt": {
+      "from": "docs/tor.txt",
+      "sha256": "5dc29ea302cc75db6db4a7c88d7b5d4638b4e0f5f1d2e6d21ce71f707470b766"
+    },
+    "licenses/libevent.txt": {
+      "from": "docs/libevent.txt",
+      "sha256": "ff02effc9b331edcdac387d198691bfa3e575e7d244ad10cb826aa51ef085670"
+    },
+    "licenses/openssl.txt": {
+      "from": "docs/openssl.txt",
+      "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
+    },
+    "licenses/zlib.txt": {
+      "from": "docs/zlib.txt",
+      "sha256": "e32ff4e00d9d94930537635291da39e7e612703334bf6fde8c7f1686fe8a45a2"
+    }
+  }
+}
