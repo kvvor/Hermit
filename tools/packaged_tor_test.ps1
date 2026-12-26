@@ -198,7 +198,8 @@ for name in ("alice", "bob"):
     Start-Hermit "bob"
     [void](Wait-Safely "alice" "Private Onion Network*")
     [void](Wait-Safely "bob" "Private Onion Network*" 240)
-    Select-Item "alice" "Bob*"
+    # Bob is no contact of Alice. Hermit shows the address then, and no name from the network.
+    Select-Item "alice" "*Still there[?]*"
     [void](Wait-Control "alice" "*I can hear you")
     Step "after a restart the address, the access and the messages are the same"
     Stop-Hermit "alice"
