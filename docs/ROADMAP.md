@@ -18,7 +18,8 @@ Nothing here is promised, and none of it is part of the current version.
 - Desktop notifications
 - Several networks at the same time, with one process for each
 - Transfer of the ownership of a group
-- An invitation file or QR code for private networks, without the password
+- Bridges for Tor, for places where Tor is blocked
+- QR codes with a camera
 
 ## Later
 

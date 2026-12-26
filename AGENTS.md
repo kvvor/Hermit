@@ -7,10 +7,12 @@ Read `docs/ARCHITECTURE.md` first. The rules below protect decisions that are ea
 ```powershell
 .venv\Scripts\python.exe -m pytest -n auto
 .venv\Scripts\python.exe -m pytest -m "not network"   # without real Reticulum processes
+.venv\Scripts\python.exe -m pytest -m tor -n 3         # real Tor network, only runs if asked for
 .venv\Scripts\python.exe -m ruff check .
 .venv\Scripts\python.exe -m ruff format .
 powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1
-powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1   # opens windows for two minutes
+powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1       # opens windows for two minutes
+powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1   # the same with the real Tor network
 ```
 
 ## Rules
@@ -23,15 +25,27 @@ powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1   # opens windo
 - **Truthful states.** `DELIVERED` is only set after a confirmation by LXMF, `Read` only after a
   receipt of the recipient. Green is only shown if another node was observed, and for a private network
   only after its proof. Never present a guess as a fact.
-- **Isolation.** Only `NetworkConfig.for_profile` decides about connections. A private network has exactly
-  one interface, with an access code. Nothing may fall back to another network or profile.
+- **Isolation.** Only `NetworkPolicy.for_profile` decides what is allowed, and only `NetworkConfig.for_profile` turns
+  that into connections. A private network has exactly one interface, with an access code. Nothing may fall back
+  to another network, profile or transport.
+- **Tor.** Outgoing TCP connections are only opened by `network/connector.py`. Never add a way around the policy or
+  `network/guard.py`, not even for a test. Only stop the Tor process that this instance has started. "Published" is not
+  "reachable", and a running process is not a connection.
+- **Tor files.** They only come from the Tor Project, with a valid signature and pinned checksums. See
+  `docs/BUILDING.md`. Never commit them.
+- **Access.** Expiration, uses, revocation and removal are decided by the host in `core/access_service.py`. Do not offer
+  them where only the program of the visitor could check them.
+- **Secrets.** Invitation links, tokens, onion keys and onion addresses never appear in a log, an exception text or a test
+  report.
 - **Passwords** of networks are only in `CredentialStore` and in memory. Never write them to a
   configuration file, a log or a message, and never add a default password.
 - **Events** follow `docs/HERMIT_PROTOCOL.md`. Check the format in `core/protocol.py` and the right
   of the sender in the service. Send them only to programs that support them.
 - **Migrations.** Never change a published step in `storage/migrations.py`. Add a new one.
 - **Identity.** Never overwrite, regenerate or log an identity.
-- **Remote data is untrusted.** Show it as plain text. Never open links or load anything.
+- **Remote data is untrusted.** Show it as plain text. Never open links or load anything. An announcement does not prove
+  a name, a program or that somebody is online.
+- **Checkable buttons** react to `toggled`, not to `clicked`, or they do not work with a screen reader.
 - **Widgets need a parent before `setVisible(True)`**, or Qt opens them as separate windows. A
   fixture in `tests/ui/conftest.py` checks this.
 - **The start animation comes first.** Nothing that `main.py` imports directly may load RNS. A
@@ -40,9 +54,10 @@ powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1   # opens windo
   start separate processes.
 - **Do not raise the versions of `rns` or `lxmf`** without checking every point in
   `network/rns_compat.py` and running the network tests.
+- **New files in the build** have to be allowed in `tools/release_manifest.json`. Look at them first.
 - **Colours, sizes and texts** belong in `ui/theme.py`, `dark.qss` and `ui/strings.py`.
 - **Tests** never use the real profile. Mocked tests are not evidence that the network works.
 - Never commit identities, databases, logs or anything from a profile folder.
 - **Deleting.** Scripts and Hermit itself never delete user data, copies of a database or old builds without
   a question. Name the exact path instead.
-- Out of scope for 0.2: files, calls, propagation nodes, plugins, telemetry.
+- Out of scope for 0.3: files, calls, propagation nodes, Tor bridges, camera, plugins, telemetry.

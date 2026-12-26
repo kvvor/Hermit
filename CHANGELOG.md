@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.3.0-alpha.1 — 2026-12-26
+
+### Added
+
+- Tor is part of Hermit. A network can use it instead of a direct connection. The unchanged program of the
+  Tor Project (Tor 0.4.9.18) is verified, started and stopped by Hermit. No Tor Browser is needed
+- Kill switch: a network that uses Tor never connects directly, uses no local discovery and looks up no
+  names outside of Tor. Messages wait until Tor is back
+- Private onion networks: one member hosts a network that others reach through Tor, without router settings
+  and without showing an IP address. The onion address stays the same after a restart
+- Invitations as a link or QR code, with expiration, a maximum number of uses, approval by the host and
+  revocation. The host can remove single members. Every connection is checked before Reticulum sees it
+- Discovery: a list of the users who have announced their address in the open network, with search, filters
+  and details. You can write to them without typing an address. It sends nothing and is not saved by default
+- Sections for messages, contacts and Discovery in the sidebar
+- Details of the connection, after a click on the status: transport, Tor, onion service, kill switch
+- "Include display name" decides whether announcements contain your name
+- Release archives are compared with a list of expected files and get a SHA-256
+
+### Changed
+
+- New hosted networks let in invited people by default. The password alone still works for existing
+  networks, and can be chosen for new ones
+- "Join Network" first asks for an invitation. **Enter network details manually** opens the old form
+- The status names the kind of connection, for example "Public TCP connected" or "Private Onion Network"
+- "Announce now" can be used every 30 seconds
+- The databases are converted at the first start. Copies of the old ones are kept and never deleted by
+  Hermit. Version 0.2 cannot open the new databases
+
+### Known limitations
+
+- Hermit was tested on one computer with the real Tor network, but not between two computers, not with
+  public Reticulum nodes and not with other LXMF programs. See [TESTING](docs/TESTING.md)
+- Tor bridges are not supported, so Hermit does not connect where Tor is blocked
+- QR codes are read from pictures and from the screen, not with a camera
+- Networks with a shared password and local networks have no expiration, revocation or removal of
+  single members, because nobody could enforce it
+- Another transport or network needs a restart
+- The program is not signed
+
 ## 0.2.0-alpha.1 — 2026-12-25
 
 ### Added

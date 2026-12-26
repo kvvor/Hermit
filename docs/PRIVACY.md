@@ -46,12 +46,14 @@ that somebody read it. "Delivered" without "Read" says nothing at all, because r
 
 ## Announcements
 
-An announcement publishes your LXMF address, your public key and your **display name** to the connected
-network, where every node may store it.
+An announcement publishes your LXMF address, your public key and, if you allow it, your **display name** to
+the connected network, where every node may store it.
 
 - New profiles start with **automatic announcements off**. A profile of version 0.1 keeps them on, as
   before, and Hermit asks once.
-- **Announce now** sends one announcement and does not change the setting.
+- **Announce now** sends one announcement and does not change the setting. It can be used every 30 seconds.
+- **Include display name** decides whether others can read your name. It is off in new public profiles, and on
+  in private networks and in profiles of earlier versions. Names in groups do not depend on it.
 - If they are on, Hermit announces the address after the start, after a new connection, and every six
   hours, with growing pauses if a connection is unstable.
 
@@ -74,7 +76,18 @@ You can always write first. Answers and receipts then use the connection that yo
 Private networks hosted by Hermit do not have this problem, because their host searches for the members.
 This was measured with a real Reticulum transport node on one computer, not with the public nodes.
 
-## What Hermit does not hide
+## Discovery
 
-See [SECURITY.md](../SECURITY.md). A public node sees your IP address and when you are online. Hermit is not
-an anonymity tool.
+The list of users who have announced themselves is only kept in memory by default. It does not depend on your own
+announcements: you can see others without being visible, and be visible without looking at others. See
+[DISCOVERY.md](DISCOVERY.md).
+
+## What others can see
+
+| Transport | Endpoint or host | Your Internet provider |
+|---|---|---|
+| Direct TCP | Your IP address, and when you are connected | The address of the endpoint |
+| Tor | When you are connected, but not your IP address | That you use Tor |
+| Local network | Devices in the network see that you use Reticulum | Nothing |
+
+More in [TOR.md](TOR.md) and [SECURITY.md](../SECURITY.md). Hermit does not promise anonymity.

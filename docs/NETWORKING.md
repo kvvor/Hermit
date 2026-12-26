@@ -1,7 +1,7 @@
 # Networking
 
-This document describes the public network and what all modes have in common. Private networks have
-[their own document](PRIVATE_NETWORKS.md).
+This document describes direct connections in the public network, and what all modes have in common. See also
+[PRIVATE_NETWORKS](PRIVATE_NETWORKS.md), [TOR](TOR.md) and [ONION_SERVICES](ONION_SERVICES.md).
 
 ## Addresses
 
@@ -46,7 +46,7 @@ they need the same port. Use a TCP endpoint for that.
 
 For connections over the Internet, both people connect to the same Reticulum *transport node*.
 It forwards encrypted packets and cannot read messages, but it sees the IP addresses of its
-clients. Only use endpoints that you trust.
+clients. Only use endpoints that you trust. With the transport **Tor** it does not see your IP address.
 
 ### Run your own endpoint
 
@@ -96,7 +96,8 @@ can type any other hostname, IPv4 or IPv6 address, and change every port.
 | Chicagoland Reticulum | rns.reticulum.world:6666 | https://reticulum.world/configs.html |
 | ReticulumNet Netherlands | node.reticulumnet.nl:4242 | https://www.reticulumnet.nl/en/ |
 
-The addresses come from the pages of the operators. On 2026-12-24
+The addresses come from the pages of the operators. Nobody has promised that these nodes accept connections
+from Tor. On 2026-12-24
 rmap.world:4242 accepted a TCP connection. **Nothing else was tested with these nodes.** They are run
 by volunteers, may disappear at any time, and see your IP address. Being in the list is no
 recommendation. The former official test network of Reticulum was shut down and is not included.
@@ -108,6 +109,7 @@ connection and closes it. It cannot tell whether a Reticulum node answers.
 | Mode | The field |
 |---|---|
 | Public Network | Visible. Active if the TCP connection is enabled |
+| Public Network with Tor | Visible. The same nodes, reached through Tor. An onion address can be typed, too |
 | Private Network | Not shown. A member only sees the address of its own host |
 | Local Only | Not shown, because this mode has no TCP connection |
 

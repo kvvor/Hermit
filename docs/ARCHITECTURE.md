@@ -8,13 +8,15 @@
   │
  core/  ProfileService · ContactService · MessagingService · GroupService · GroupMessages
         ReceiptService · EventOutbox · Capabilities · OutboundWorker · IdentityStore
+        NetworkPolicy · AccessService · invitations · DiscoveryService
   │                             │
   ▼                             ▼  MessageTransport (protocol)
  storage/  SQLite              network/  LxmfService · NetworkController · MembershipCheck
                                          private_interfaces · CapabilityQuery · rns_compat
-                                         │
-                                         ▼
-                                      RNS / LXMF
+                                         gate · outbound_interface · connector · guard
+                                         │                      │
+                                         ▼                      ▼
+                                      RNS / LXMF             tor/ ── tor.exe
 ```
 
 `HermitApplication` creates and connects everything. The desktop application and
@@ -29,7 +31,8 @@ One process uses exactly one profile, because Reticulum can only start once per 
 |---|---|
 | `identity`, `database\hermit.db`, `reticulum`, `lxmf` | The original public profile, at the same place as in version 0.1 |
 | `profiles\<id>\…` | The same four things for every other profile. The id is random |
-| `database\profiles.db` | List of profiles, encrypted network passwords, shared preferences |
+| `tor` | Data of the Tor process of this profile, only if it uses Tor. Contains no key of an onion address |
+| `database\profiles.db` | List of profiles, encrypted network passwords and onion keys, shared preferences |
 | `logs`, `profile.lock` | Once for all profiles |
 
 `ProfileService` creates all files of a profile before it appears in the list, so there are no half
@@ -37,8 +40,14 @@ profiles. If the data of a selected profile are missing, Hermit stops with an er
 another one. Switching closes the profile, releases the lock, and starts a new process
 (`restart.py`).
 
-`NetworkConfig.for_profile` is the only place that decides which connections a profile may use. The
-configuration of a private network never contains anything from the public settings. Its only
+## Which connections are allowed
+
+`core/network_policy.py` derives a `NetworkPolicy` from the profile alone. `NetworkConfig.for_profile` is the only
+place that turns it into connections. Every interface asks the policy again when it is created, and with Tor
+`network/guard.py` also refuses every other socket operation of the process. There is no function that
+relaxes a policy while Hermit runs. See [TOR.md](TOR.md#kill-switch).
+
+The configuration of a private network never contains anything from the public settings. Its only
 interface is added by `network/private_interfaces.py` after the start, together with the
 access code, so the password is not written to a file. The listener refuses connections until
 the code is set. `network/membership.py` proves that the other side has the same access data.
@@ -53,6 +62,9 @@ the code is set. `network/membership.py` proves that the other side has the same
 | `hermit-outbound` | State machine of outgoing messages |
 | `hermit-events` | Repeats waiting events such as receipts and membership changes |
 | `hermit-address` | One-time proof of work of a new address |
+| `hermit-tor` | Starts, watches and ends the Tor process |
+| `hermit-onion-test` | Connects the host of an onion network to its own address |
+| `hermit-discovery` | Tells the interface about announcements, and saves them |
 | `hermit-endpoint` | "Test connection" for a public node, only after a click |
 | RNS and LXMF threads | Call Hermit when a message, proof or announcement arrives |
 
@@ -103,7 +115,7 @@ PENDING ──► DISCOVERING ──► SENDING ──► DELIVERED
    └─────────────┴─────────────┴──────► FAILED    not transmitted or refused
 ```
 
-- `PENDING`: no usable interface, at most 45 seconds.
+- `PENDING`: no usable interface, at most 45 seconds. Without a limit if the profile uses Tor.
 - `DISCOVERING`: the key or the route is unknown, at most 120 seconds, with one path request
   every 20 seconds.
 - `SENDING`: LXMF has the message and retries on its own.
@@ -148,9 +160,32 @@ copy is sent, `Outgoing.refusal` checks again that the recipient is still a memb
 how many were applied. Each step runs in one transaction. A database of a newer version is
 refused. All SQL statements use parameters.
 
-Before existing data are converted, a copy is written to `database\hermit.db.v1.bak`. If the
+Before existing data are converted, a copy is written beside the database, for example `database\hermit.db.v2.bak`. If the
 conversion fails, everything is rolled back and the error names the copy. Hermit never deletes the
 copy, because it contains the message history. Delete it yourself when you no longer need it.
+
+## Tor
+
+| File in `network/tor` | Task |
+|---|---|
+| `bundle.py` | Finds the program and compares it with the pinned checksums |
+| `configuration.py` | Writes `torrc`. Both ports are only on this computer, and Tor chooses them |
+| `control.py` | The control protocol with SAFECOOKIE |
+| `manager.py` | One process: start, state, restart, end, and connections through its SOCKS port |
+| `onion_service.py` | Creates and removes the onion service, and knows whether it is published |
+
+`network/connector.py` opens all outgoing TCP connections, directly or through Tor. `network/outbound_interface.py` gives
+them to Reticulum. More in [TOR.md](TOR.md) and [ONION_SERVICES.md](ONION_SERVICES.md).
+
+## Access to a hosted network
+
+`core/access_service.py` stores invitations and members and decides about every visitor. `network/gate.py` does the
+exchange with the visitor, before Reticulum gets the connection. See [INVITATIONS.md](INVITATIONS.md).
+
+## Discovery
+
+`network/lxmf_service.py` receives LXMF announcements. `core/discovery_service.py` keeps them in memory, limits them, and
+saves them if the user wants that. See [DISCOVERY.md](DISCOVERY.md).
 
 ## Libraries
 

@@ -4,11 +4,11 @@ Hermit is a decentralized messenger for private text messages between two people
 groups. It has no servers, no accounts and no phone numbers. Messages travel over [Reticulum](https://reticulum.network)
 and use the [LXMF](https://github.com/markqvist/LXMF) message format.
 
-**Version:** 0.2.0-alpha.1 (experimental) · **Platform:** Windows 11
+**Version:** 0.3.0-alpha.1 (experimental) · **Platform:** Windows 11
 
 > Hermit has not been audited. Messages are encrypted in transit, but the **message history on
-> your device is not encrypted**. Hermit is not an anonymity tool. Read [SECURITY.md](SECURITY.md)
-> before you rely on it.
+> your device is not encrypted**. Hermit can use Tor, but it does not promise anonymity. Read
+> [SECURITY.md](SECURITY.md) before you rely on it.
 
 ## What it can do
 
@@ -18,8 +18,11 @@ and use the [LXMF](https://github.com/markqvist/LXMF) message format.
 - Hold message requests from strangers until you accept or ignore them
 - Find other nodes on the local network automatically
 - Connect to a Reticulum TCP endpoint of your choice, for example over the Internet
-- Create, host and join [private networks](docs/PRIVATE_NETWORKS.md) with a password, each with
-  its own identity, contacts and history
+- Use [Tor](docs/TOR.md), which is part of Hermit, with a kill switch against direct connections
+- Create, host and join [private networks](docs/PRIVATE_NETWORKS.md), each with its own identity, contacts and
+  history. An [onion network](docs/ONION_SERVICES.md) works behind every router
+- [Invite people](docs/INVITATIONS.md) with a link or QR code, decide about every request, and remove members
+- [Discover](docs/DISCOVERY.md) users who have announced themselves in the open network
 - Write in [groups](docs/GROUP_MESSAGING.md) of up to 32 people, with the delivery state of every
   recipient
 - Send and receive read receipts, if both sides want that
@@ -36,6 +39,9 @@ It deliberately does not have files, calls, or sync between devices.
 | LXMF (`lxmf`) | 1.3.2 |
 | Qt for Python (`PySide6-Essentials`) | 6.12.1 |
 | platformdirs | 4.16.0 |
+| Tor (from the Tor Expert Bundle 16.0.4) | 0.4.9.18 |
+| python-socks | 3.2.2 |
+| zxing-cpp | 3.2.2 |
 | SQLite | part of Python |
 
 All versions of the tested environment are listed in `requirements-lock.txt`.
@@ -49,6 +55,9 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -e ".[dev]"
 .venv\Scripts\python.exe -m hermit
 ```
+
+To use Tor from source, run `.venv\Scripts\python.exe tools\fetch_tor.py` once. It downloads the program from the Tor
+Project and checks its signature. See [docs/BUILDING.md](docs/BUILDING.md).
 
 Options:
 
@@ -99,9 +108,9 @@ access points block traffic between devices.
 
 ### Over the Internet
 
-Open **Settings → Network**, enable the TCP connection, and choose a public node from the list or enter
-another host and port. Both people should use the same endpoint. Select **Apply settings** and restart
-Hermit. Hermit never connects to a node on its own. More in
+Open **Settings → Network**, choose the transport **Direct TCP** or **Tor**, enable **Connect to a public node**, and
+choose one from the list or enter another host and port. Both people should use the same endpoint. Select **Apply
+settings** and restart Hermit. Hermit never connects to a node on its own. More in
 [docs/NETWORKING.md](docs/NETWORKING.md).
 
 Automatic announcements are off in new profiles. The public network then only finds you after **Announce
@@ -109,8 +118,9 @@ now** in the network settings. Whoever writes first does not need that.
 
 ### In a private network
 
-One person selects **Settings → Network → Create Network**, the others **Join Network**. No server is
-needed on a local network or with a common VPN. Step by step:
+One person selects **Settings → Network → Create Network** and **Host Private Onion Network**, then **Create
+invitation**. The others select **Join Network** and paste the link. No server, VPN or router setting is needed. Step by
+step: [docs/ONION_SERVICES.md](docs/ONION_SERVICES.md). Networks without Tor are described in
 [docs/PRIVATE_NETWORKS.md](docs/PRIVATE_NETWORKS.md).
 
 ## Try it with two users on one computer
@@ -125,8 +135,9 @@ Everything is stored in `%LOCALAPPDATA%\Hermit\`. **Settings → About** opens t
 |---|---|
 | `identity\identity` | Your private key, protected with Windows DPAPI |
 | `database\hermit.db` | Contacts, groups, messages and settings, **not encrypted** |
-| `database\hermit.db.v1.bak` | Only after an update from version 0.1: the unchanged old database. Hermit never deletes it. Delete it yourself when the new version works |
-| `database\profiles.db` | List of networks. The network passwords in it are protected with DPAPI |
+| `database\*.bak` | Only after an update: the unchanged old databases. Hermit never deletes them. Delete them yourself when the new version works |
+| `database\profiles.db` | List of networks. Network passwords and the keys of onion addresses are protected with DPAPI |
+| `tor\` | Data of Tor, only if the profile uses it |
 | `profiles\` | One folder with identity, database and network state for every other network |
 | `reticulum\`, `lxmf\` | Network state |
 | `logs\` | Log files without message texts and complete addresses |
@@ -140,6 +151,7 @@ the same Windows user on the same computer. There is no export function yet.
 .venv\Scripts\python.exe -m pytest                   # everything
 .venv\Scripts\python.exe -m pytest -m "not network"  # fast tests only
 .venv\Scripts\python.exe -m pytest -n auto           # in parallel
+.venv\Scripts\python.exe -m pytest -m tor -n 3        # uses the real Tor network, never runs by default
 .venv\Scripts\python.exe -m ruff check .
 .venv\Scripts\python.exe -m ruff format .
 .venv\Scripts\python.exe tools\network_probe.py --help
@@ -151,16 +163,13 @@ for four test addresses.
 ### Build the Windows application
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1
+powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1 -Release
 ```
 
-The result is `dist\Hermit\Hermit.exe`. Copy the complete `dist\Hermit` folder, not only the
-exe file. The script also starts the application and checks it. An existing build is not deleted, but
-renamed to `dist\Hermit-<version>-<time>`. The file is not signed, so Windows SmartScreen may show a
-warning on other computers.
-
-`tools\packaged_test.ps1` uses two copies of the built program like two people. It takes about two
-minutes, during which its windows need the focus.
+The result is `dist\Hermit\Hermit.exe` and an archive in `releases` with its SHA-256. Copy the complete folder, not only
+the exe file. The script also starts the application and checks it. An existing build or archive is not deleted, but
+renamed. The file is not signed, so Windows SmartScreen may show a warning on other computers. Everything else, also how
+to update Tor, is in [docs/BUILDING.md](docs/BUILDING.md).
 
 ### Startup animation
 
@@ -198,15 +207,22 @@ docs/              see below
 |---|---|
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | Layers, threads, profiles, database |
 | [NETWORKING](docs/NETWORKING.md) | Public network, nodes, own endpoint, command line probe |
+| [TOR](docs/TOR.md) | Integrated Tor, kill switch, what Tor protects and what not |
 | [PRIVATE_NETWORKS](docs/PRIVATE_NETWORKS.md) | Create, host, join, router and VPN, protection |
+| [ONION_SERVICES](docs/ONION_SERVICES.md) | Private networks through Tor |
+| [INVITATIONS](docs/INVITATIONS.md) | Links, QR codes, approval, revocation, members, format |
+| [DISCOVERY](docs/DISCOVERY.md) | Who has announced an address, and what is stored |
 | [GROUP_MESSAGING](docs/GROUP_MESSAGING.md) | Groups, delivery, membership, limits |
 | [PRIVACY](docs/PRIVACY.md) | Who can write, blocking, read receipts, announcements |
 | [HERMIT_PROTOCOL](docs/HERMIT_PROTOCOL.md) | Format of the events, compatibility with LXMF |
 | [TESTING](docs/TESTING.md) | Automatic and manual tests, results |
+| [BUILDING](docs/BUILDING.md) | Build, release check, update of Tor, distribution |
+| [Test guide in Russian](Hermit_0.3.0_Test_Guide_RU.txt) | Try the new functions with friends |
 
 ## Known limitations
 
 - Both people have to be online at the same time. Propagation nodes are not supported.
+- Tor bridges are not supported, and QR codes cannot be read with a camera.
 - Another network and changed network settings need a restart, because Reticulum can only start once
   per process. You are only reachable in the network that is open.
 - Removing a group member takes effect when the other members have learned of it.
@@ -222,8 +238,10 @@ docs/              see below
 | "No other nodes found yet" | Check that both computers are in the same network, that the network profile in Windows is "Private", and that the firewall allows Hermit |
 | "Searching for recipient" does not end | Compare the address. Check that the other person is online and uses the same endpoint. Right after a first launch, their address may still be in preparation |
 | "The endpoint refused the connection" | The endpoint is not running, or the port is wrong |
-| "TCP connected — private network not verified" | Compare the network identifier and the password with the host |
+| "Connected — private network not verified" | Compare the network identifier and the password with the host |
 | Others cannot write to you first in the public network | Select **Announce now**, or switch automatic announcements on |
+| "Connection blocked" | Tor is not available. Hermit waits and does not connect directly. See [docs/TOR.md](docs/TOR.md#problems) |
+| "Access refused" | Ask the host for a new invitation |
 | "This Hermit profile is already in use" | Close the other Hermit window |
 | Hermit cannot start because of the identity file | Restore the file from a backup. Hermit never replaces it on its own |
 
@@ -236,4 +254,5 @@ Plans are in [docs/ROADMAP.md](docs/ROADMAP.md).
 **No licence has been chosen for Hermit yet**, so all rights are reserved until the project
 owner decides. RNS and LXMF use the *Reticulum License*, which restricts the field of use and
 is therefore not compatible with the GPL. PySide6 is available under the LGPL-3.0. Check
-these terms before you distribute the application.
+these terms before you distribute the application. All components are listed in
+[THIRD_PARTY_NOTICES.txt](tools/distribution/THIRD_PARTY_NOTICES.txt).

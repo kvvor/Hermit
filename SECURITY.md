@@ -1,6 +1,6 @@
 # Security
 
-Hermit 0.2.0-alpha.1 is experimental. Neither Hermit nor its use of Reticulum and LXMF has been
+Hermit 0.3.0-alpha.1 is experimental. Neither Hermit nor its use of Reticulum, LXMF and Tor has been
 independently audited. Do not use it where a failure could put somebody in danger.
 
 ## What is protected
@@ -18,7 +18,15 @@ independently audited. Do not use it where a failure could put somebody in dange
   local network. Links in messages are plain text.
 - **Private networks** drop every packet without a valid access code of Reticulum (IFAC). Each network has
   a separate identity and database. Hermit never replaces a private network by another one.
-- **Network passwords** are encrypted with DPAPI. They are not in configuration files, logs or messages.
+- **Network passwords**, the keys of onion addresses and stored invitation links are encrypted with DPAPI. They
+  are not in configuration files, logs or messages.
+- **Networks for invited people** check every connection before Reticulum sees it. The host decides about
+  expiration, uses, approval, revocation and removal, so a changed program of a visitor cannot avoid
+  that. See [INVITATIONS.md](docs/INVITATIONS.md).
+- **Networks through Tor** never use a direct connection, local discovery or the name servers of the system. A guard
+  refuses every other connection of the process. See [TOR.md](docs/TOR.md#kill-switch).
+- **The Tor program** is the unchanged one of the Tor Project. Its signature is checked before a build and its
+  SHA-256 before every start. Its control port needs a secret file, and only exists on this computer.
 - **Events** such as receipts and group changes only count if the signed sender is entitled to them.
 
 ## What is not protected
@@ -28,8 +36,10 @@ independently audited. Do not use it where a failure could put somebody in dange
 - **Malware running as your user** can read everything, including the private key.
 - **LXMF ratchet keys** are stored by the LXMF library without additional protection in the
   `lxmf` folder of the profile.
-- **Everybody with the network password is inside.** A private network cannot tell its members apart by
-  it. Somebody who should no longer take part can only be excluded with a new password.
+- **Everybody with the network password is inside.** This is true for local networks, and for hosted networks
+  with the option "Everybody who knows the password". An invitation to them contains the password. Somebody
+  can only be excluded with a new password.
+- **An invitation is a secret.** Whoever gets the link can use it or ask for access. Prefer approval by the host.
 - **While Hermit runs**, the network password and the private key are in the memory of the process.
 - **Groups have no key of their own**, and removing a member only takes effect when the others have learned
   of it. Members can keep, pass on or fake what they show to others. See
@@ -37,16 +47,21 @@ independently audited. Do not use it where a failure could put somebody in dange
 - **Privacy settings filter on your computer.** They do not prevent others from sending something, and a
   blocked person can use a new identity.
 - **A read receipt is a statement of the other program**, not a proof.
-- **Hermit is not an anonymity tool.** Announcements contain your display name and address. With automatic
-  announcements off, Reticulum still answers searches for your address. A TCP endpoint sees your IP
-  address and when you are connected. Devices on the local network can see that you use Reticulum.
+- **Hermit does not promise anonymity.** Without Tor, a TCP endpoint sees your IP address, and devices on the
+  local network can see that you use Reticulum. With Tor, your provider still sees that you use Tor, the host
+  sees when you are connected, and somebody who watches both ends may connect them. Announcements contain your
+  address, and your name if you allow it. With automatic announcements off, Reticulum still answers searches for
+  your address.
+- **The kill switch protects this process, not the computer.** It works for Python code, which is all code in
+  Hermit that uses the network. Other programs, and malware, are not affected.
+- **An announcement is not a proof** of a name, of a program, or that somebody is online.
 - **Display names are not verified.** Anybody can choose any name. Compare the address with
   the other person over a channel that you trust.
 - **"Delivered" is confirmed by the recipient's network stack**, before the application
   processes the message. It does not mean that the message was displayed or read. An ignored
   sender may also see "Delivered".
 - **Deleted messages** may be recoverable from the disk. After an update from version 0.1 they are also in
-  the copy `database\hermit.db.v1.bak`, which you have to delete yourself.
+  the copies `database\*.bak`, which you have to delete yourself.
 - With `--data-dir`, the folder inherits the access rights of its parent folder. Choose a
   location that other users cannot read.
 
@@ -54,20 +69,22 @@ independently audited. Do not use it where a failure could put somebody in dange
 
 A backup of the identity file can only be restored for the same Windows user on the same
 computer, because DPAPI binds it to that account. Never share the identity file and never add
-it to Git. The same is true for `database\profiles.db` with the network passwords. If you own a group, do not
+it to Git. The same is true for `database\profiles.db` with the network passwords and
+the key of an onion address. If you own a group, do not
 restore an old database: the members would ignore your changes.
 
 ## Logs
 
-Log files never contain message texts, passwords, keys or clipboard contents. The network tests check
-this for messages and passwords after every scenario. Addresses and hashes are
+Log files never contain message texts, passwords, keys, invitation links, onion addresses or clipboard
+contents. The network tests check this after every scenario. Addresses and hashes are
 shortened to six characters.
 
 ## Limits against abuse
 
 Incoming messages are limited to 256 KB. At most 200 open message requests and 200 unverified
 messages are stored. Unverified messages are deleted after 30 days. At most 50 open invitations and 200 group
-messages with an unknown membership are kept.
+messages with an unknown membership are kept. A host checks at most 32 visitors at the same time and keeps 100
+open requests. Discovery remembers 1000 users by default.
 
 ## Report a problem
 
