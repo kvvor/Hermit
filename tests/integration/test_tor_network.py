@@ -6,10 +6,20 @@ contact any public Reticulum node.
 
 import time
 
+import groups
 import pytest
 import tor_tools
+from nodes import Agent, check_logs, copy_profile
 
-from hermit.models.network_profile import AccessMode, ConnectionType
+from hermit.application import HermitApplication
+from hermit.config.paths import AppPaths
+from hermit.core import invitations
+from hermit.models.network_profile import AccessMode, ConnectionType, Transport
+from hermit.models.tor import OnionState
+from hermit.network.tor.bundle import TorBundle
+from hermit.network.tor.configuration import TorDirectories
+from hermit.network.tor.manager import TorManager
+from hermit.network.tor.onion_service import OnionService
 
 pytestmark = pytest.mark.tor
 
@@ -129,3 +139,126 @@ def test_tor_ends_when_hermit_crashes(private):
     while tor_tools.is_running(tor):
         assert time.monotonic() < deadline, "Tor is still running"
         time.sleep(0.5)
+
+
+def test_group_of_three_in_an_onion_network(private):
+    """Scenario B: the two members only reach each other through the host."""
+    alice = host_onion(private)
+    wait_onion(alice)
+    link = invite(alice, max_uses=2)
+    for name in ("b", "c"):
+        private.join_invited(name, link)
+    bob, charlie = private.start("b", "--window"), private.start("c")
+    for member in (bob, charlie):
+        member.wait_status(membership="verified", address_ready=True, timeout=TOR_TIMEOUT)
+    charlie.call("announce")
+    (peer,) = bob.until("discovery.peers", lambda peers: peers, 60)
+    assert peer["address"] == charlie.address
+    charlie.add_contact("Bob", bob.address)
+    bob.add_contact("Charlie", charlie.address)
+    bob.wait_delivery(bob.send(charlie.address, "directly to you"), timeout=90)
+    charlie.wait_message("directly to you")
+
+    # Bob has a real window and lets others know what he has read.
+    bob.call("update_settings", send_read_receipts=True)
+    bob.call("window.workspace.open_conversation", charlie.address)
+    message = charlie.send(bob.address, "please confirm")
+    charlie.wait_event(
+        "MessageUpdated",
+        lambda e: e["message"]["id"] == message and e["message"]["read_at"],
+        timeout=90,
+    )
+
+    for agent in (bob, charlie):
+        alice.add_contact(agent.data_dir.name.upper(), agent.address)
+    group_id = groups.create_group(alice, bob, charlie, timeout=120)
+    for author, text in ((alice, "from Alice"), (charlie, "from Charlie")):
+        sent = groups.send(author, group_id, text)
+        groups.wait_progress(author, sent, timeout=120, total=2, delivered=2)
+    charlie.close()
+    sent = groups.send(bob, group_id, "while Charlie is away")
+    groups.wait_progress(bob, sent, timeout=120, delivered=1)
+    charlie = private.start("c")
+    charlie.wait_status(membership="verified", timeout=TOR_TIMEOUT)
+    groups.wait_progress(bob, sent, timeout=150, delivered=2)
+    texts = ["from Alice", "from Charlie", "while Charlie is away"]
+    assert groups.history(charlie, group_id) == texts
+    assert alice.status()["host"]["members"] == 2
+
+
+def test_new_onion_address_needs_a_new_invitation(private):
+    alice = host_onion(private)
+    old = wait_onion(alice)
+    private.join_invited("b", invite(alice))
+    bob = private.start("b")
+    bob.wait_status(membership="verified", timeout=TOR_TIMEOUT)
+
+    alice.call("replace_onion_address")
+    status = alice.until(
+        "network_status",
+        lambda s: s["onion"]["state"] == "published" and s["onion"]["address"] != old,
+        TOR_TIMEOUT,
+    )
+    new = status["onion"]["address"]
+    bob.wait_status(membership="unknown", timeout=60)
+    bob_address = bob.address
+    bob.close()
+    link = invite(alice)
+    assert invitations.decode(link).host == new
+    private.join_invited("b", link)
+    bob = private.start("b")
+    bob.wait_status(membership="verified", timeout=TOR_TIMEOUT)
+    assert bob.address == bob_address  # The same member, with the same history.
+    alice.close()
+    alice = private.start("a")
+    assert wait_onion(alice) == new
+
+
+def test_public_network_through_tor(prepared, tmp_path, hub):
+    """The public mode with a node of our own. It contains no Hermit code, and is reached through
+    an onion address. A name on the Internet is resolved by Tor and not by this computer."""
+    tor = TorManager(TorBundle.find(), TorDirectories(tmp_path / "node-tor"))
+    service = OnionService(hub.port, 4242, None, lambda _key, _address: None)
+    tor.set_service(service)
+    tor.start()
+    agents = []
+    try:
+        deadline = time.monotonic() + TOR_TIMEOUT
+        while service.status.state is not OnionState.PUBLISHED:
+            assert time.monotonic() < deadline, tor.status
+            time.sleep(0.5)
+        for name in ("a", "b"):
+            copy_profile(prepared[name], tmp_path / name)
+            app = HermitApplication(AppPaths(tmp_path / name))
+            app.open()
+            app.update_public_connection(
+                transport=Transport.TOR,
+                lan_enabled=True,
+                tcp_enabled=True,
+                host=service.status.address,
+                port=4242,
+            )
+            app.close()
+            agents.append(Agent(tmp_path / name, "--saved"))
+        alice, bob = agents
+        watch = tor_tools.Watch(alice.process_id, bob.process_id)
+        for agent in agents:
+            agent.until("network_status", lambda s: s["tcp"]["state"] == "connected", TOR_TIMEOUT)
+            agent.wait_status(address_ready=True, transport="tor")
+            assert [entry["kind"] for entry in agent.call("test.interfaces")] == [
+                "OutboundInterface"
+            ]  # The local discovery is saved as wanted, but it does not run with Tor.
+        bob.call("announce")
+        (peer,) = alice.until("discovery.peers", lambda peers: peers, 60)
+        alice.call("messaging.send_first", peer["address"], "over the public mode")
+        bob.wait_message("over the public mode", timeout=90)
+        assert alice.call("test.reach_through_tor", "www.torproject.org", 443) == "connected"
+        watch.look()
+        assert watch.seen == set()
+        for agent in agents:
+            assert agent.call("test.blocked_operations") == 0
+    finally:
+        for agent in agents:
+            agent.kill()
+        tor.stop()
+    check_logs(agents)

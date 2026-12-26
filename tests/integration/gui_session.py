@@ -56,7 +56,8 @@ def main() -> int:
     result: dict[str, object] = {}
     try:
         status = window.workspace.sidebar.status
-        result["connected"] = wait_for(lambda: status.headline.text() == "TCP connected", 15)
+        connected = "Public TCP connected"
+        result["connected"] = wait_for(lambda: status.headline.text() == connected, 15)
         app.contacts.add("Echo", arguments.peer)
         window.workspace.refresh_conversations()
         window.workspace.open_conversation(arguments.peer)

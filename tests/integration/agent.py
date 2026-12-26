@@ -22,7 +22,7 @@ import RNS
 from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
 from hermit.core.errors import HermitError
-from hermit.models.network_profile import NetworkMode
+from hermit.models.network_profile import NetworkMode, Transport
 from hermit.network import guard
 from hermit.network.network_config import NetworkConfig
 from hermit.network.private_interfaces import is_protected
@@ -51,6 +51,8 @@ def plain(value: object) -> object:
 class Inspection:
     """What a test wants to know about Reticulum itself. Commands begin with "test."."""
 
+    app: HermitApplication
+
     @staticmethod
     def blocked_operations() -> int:
         return guard.blocked_operations()
@@ -62,6 +64,16 @@ class Inspection:
             socket.create_connection((host, port), timeout=3).close()
         except OSError as exc:
             return type(exc).__name__
+        return "connected"
+
+    @staticmethod
+    def reach_through_tor(host: str, port: int) -> str:
+        """The connection test of the settings, for a name that Tor has to look up."""
+        deadline = time.monotonic() + 60
+        connection = Inspection.app.open_test_connection(
+            host, port, Transport.TOR, lambda: time.monotonic() > deadline
+        )
+        connection.close()
         return "connected"
 
     @staticmethod
@@ -106,6 +118,7 @@ def main() -> int:
     arguments = parser.parse_args()
 
     app = HermitApplication(AppPaths.resolve(arguments.data_dir), log_to_file=True, debug=True)
+    Inspection.app = app
     app.open()
     app.events.subscribe(lambda event: write(event=type(event).__name__, **plain(event)))
     is_public = app.network_profile.mode is NetworkMode.PUBLIC

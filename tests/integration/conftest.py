@@ -98,8 +98,10 @@ class Private:
         """Save access data for the host on this computer, and select the new profile."""
         return self._create(name, password, port or self.port, is_host=False)
 
-    def host(self, name: str, *, password: str = PASSWORD, **options: object) -> Path:
-        return self._create(name, password, self.port, is_host=True, **options)
+    def host(
+        self, name: str, *, password: str = PASSWORD, port: int | None = None, **options: object
+    ) -> Path:
+        return self._create(name, password, port or self.port, is_host=True, **options)
 
     def join_invited(self, name: str, link: str) -> Path:
         """Create the profile of somebody who has got an invitation, as the interface does."""
@@ -132,7 +134,7 @@ class Private:
             options = {"connection": ConnectionType.TCP_HOST} | options
             if options["connection"] is ConnectionType.ONION_HOST:
                 values |= {"host": "", "port": 4242}
-            profile = profiles.create_private(**values, **options, hosting_enabled=True)
+            profile = profiles.create_private(**(values | options), hosting_enabled=True)
         else:
             profile = profiles.join_private(**values, connection=ConnectionType.TCP_CLIENT)
         if not AppPaths(data_dir).for_profile(profile.id).root.joinpath("used").exists():
@@ -141,6 +143,23 @@ class Private:
         profiles.select(profile.id)
         profiles.close()
         return data_dir
+
+    @staticmethod
+    def new_port() -> int:
+        return free_port()
+
+    def selected(self, name: str) -> str:
+        """Id of the profile that is opened at the next start."""
+        profiles = ProfileService(AppPaths(self.directory / name))
+        try:
+            return profiles.selected.id
+        finally:
+            profiles.close()
+
+    def select(self, name: str, profile_id: str) -> None:
+        profiles = ProfileService(AppPaths(self.directory / name))
+        profiles.select(profile_id)
+        profiles.close()
 
     def start(self, name: str, *options: object) -> Agent:
         agent = Agent(self.directory / name, *options)
