@@ -16,7 +16,7 @@
     Waits this many times longer for everything. For slow computers.
 .PARAMETER WithoutFocus
     Leaves out the check that a message is Read only after the recipient has looked at it. For
-    computers on which no window of the test can become active.
+    desktops that nobody sees: there every window believes to be active.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1 `
         -PreviousBuild dist\Hermit-0.2.0-alpha.1-<time>\Hermit.exe
@@ -160,10 +160,10 @@ legacy.SETTINGS |= {"tcp_host": "127.0.0.1", "tcp_port": "9"}
     Send-Text "alice" "Who comes to the rocks?"
     [void](Wait-Control "bob" "*Who comes to the rocks?" -Seconds 45)
     [void](Wait-Control "alice" "*Delivered 1/1*" -Seconds 45)
-    Start-Sleep 3
-    if (Find-Control "alice" "*Read 1/1*") { throw "FAILED: a window in the background has sent a receipt" }
-    if ($WithoutFocus) { Step "the message was delivered, and is not Read while the window is in the background" }
+    if ($WithoutFocus) { Step "the message was delivered" }
     else {
+        Start-Sleep 3
+        if (Find-Control "alice" "*Read 1/1*") { throw "FAILED: a window in the background has sent a receipt" }
         [void](Set-Active "bob")
         [void](Wait-Control "alice" "*Delivered 1/1*Read 1/1*" -Seconds 45)
         Step "the message was delivered, and it is Read only since Bob looks at it"
@@ -233,7 +233,7 @@ for log in logs:
     Step "no log contains the password, a message or an error"
     $passed = $true
     "OK: conversion, private network, group, appearance and profiles work in the packaged program" | Out-Host
-    if ($WithoutFocus) { "NOT RUN: a message is Read after the recipient has looked at it" | Out-Host }
+    if ($WithoutFocus) { "NOT RUN: a message is Read only after the recipient has looked at it" | Out-Host }
 }
 catch {
     Show-Windows

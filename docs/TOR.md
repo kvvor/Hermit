@@ -46,11 +46,11 @@ whether its network answers. A running process alone is never shown as a connect
 
 | State | Meaning |
 |---|---|
-| Starting, Loading network information, Building the first circuit | The start, usually 5 to 60 seconds |
+| Starting, Loading network information, Building the first circuit | The start, usually 5 to 60 seconds, and several minutes in a network where Tor stalls |
 | Connected | Tor has a circuit. The Reticulum node may still be unreachable |
-| Disconnected | Tor has lost its network. It continues to try |
+| Disconnected | Tor has lost its network, or the process has not answered for 15 seconds. It continues to try |
 | No progress | No progress for a minute. The Internet connection is missing, or Tor is blocked |
-| Restarting | The process has ended unexpectedly. Hermit starts it again, with growing pauses |
+| Restarting | The process has ended unexpectedly, or was silent for two minutes. Hermit starts it again, with growing pauses |
 | Cannot start | `tor.exe` is missing or was changed. A virus scanner may have removed it |
 
 ## Kill Switch
@@ -94,6 +94,7 @@ audited, and it does not promise anonymity.
 | Problem | What to do |
 |---|---|
 | "No progress" | Check the Internet connection and the clock of the computer. Where Tor is blocked, this version cannot connect: bridges are not supported yet |
+| The progress stops for a minute or longer, and goes on later | Some networks let connections of Tor stall. Hermit keeps trying, and nothing is sent directly. Compare with another Internet connection, for example a mobile hotspot |
 | "The Tor program is missing" or "differs" | Unpack Hermit again, and allow the folder `tor` in the virus scanner |
 | Tor is connected, the public node is not | Many nodes do not accept Tor. Try another one, or an onion address |
 | The onion address is not found | The host is off, or was started a moment ago. Wait one or two minutes |
