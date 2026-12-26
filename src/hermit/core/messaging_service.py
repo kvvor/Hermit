@@ -112,6 +112,20 @@ class MessagingService:
         self._outbound.enqueue(self.delivery_of(message))
         return message
 
+    def send_first(self, peer_address: str, text: str) -> Message:
+        """Write to somebody who is not a contact yet, for example from the list of discoveries.
+
+        The address becomes a contact under its short form, or the answer would be held back like
+        the message of a stranger. A name from the network is not used: anybody can choose any.
+        """
+        validate_message_text(text)
+        if not self._blocked.contains(peer_address):
+            with self._db.transaction():
+                if self._contacts.by_address(peer_address) is None:
+                    name = short_address(peer_address)
+                    self._contacts.save(peer_address, name, ContactState.ACCEPTED, time.time())
+        return self.send(peer_address, text)
+
     def retry(self, message_id: int) -> bool:
         """Send a failed or uncertain message again with the same protocol id."""
         message = self._messages.get(message_id)

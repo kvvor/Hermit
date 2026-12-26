@@ -68,6 +68,7 @@ NO_ADDRESS_YET = (
     "This network has no address yet. Wait until its onion service is published, then create the "
     "invitation."
 )
+NO_REACHABLE_ADDRESS = "Enter the address under which the others reach this computer."
 
 
 def component_versions() -> dict[str, str]:
@@ -465,6 +466,8 @@ class HermitApplication:
             if not host:
                 raise ValidationError(NO_ADDRESS_YET)
             host = validate_host(host)
+            if host in ("0.0.0.0", "::"):
+                raise ValidationError(NO_REACHABLE_ADDRESS)
             transport = Transport.TOR if profile.is_onion else profile.transport
         members_only = profile.access is AccessMode.MEMBERS
         return Invitation(

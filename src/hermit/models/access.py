@@ -27,6 +27,18 @@ class Admission(StrEnum):
         return self not in (Admission.APPROVED, Admission.PENDING)
 
 
+#: What the answers mean for the person who has asked.
+REFUSALS = {
+    Admission.UNKNOWN: "The host does not know this invitation. Ask for a new one.",
+    Admission.EXPIRED: "This invitation has expired. Ask the host for a new one.",
+    Admission.REVOKED: "The host has revoked this invitation. Ask for a new one.",
+    Admission.USED: "This invitation was already used by somebody else. Ask for a new one.",
+    Admission.DENIED: "The host has declined your request.",
+    Admission.REMOVED: "The host has removed you from this network.",
+    Admission.NOT_A_MEMBER: "The host does not know you. Ask for an invitation.",
+}
+
+
 class InvitationState(StrEnum):
     ACTIVE = "active"
     USED = "used"

@@ -34,16 +34,6 @@ log = logging.getLogger(__name__)
 #: Whoever has an invitation can ask at most this often for a decision of the host.
 MAX_PENDING = 100
 UNNAMED = "Unnamed member"
-#: What a refusal means for the one who gets it.
-REFUSALS = {
-    Admission.UNKNOWN: "The host does not know this invitation. Ask for a new one.",
-    Admission.EXPIRED: "This invitation has expired. Ask the host for a new one.",
-    Admission.REVOKED: "The host has revoked this invitation. Ask for a new one.",
-    Admission.USED: "This invitation was already used by somebody else. Ask for a new one.",
-    Admission.DENIED: "The host has declined your request.",
-    Admission.REMOVED: "The host has removed you from this network.",
-    Admission.NOT_A_MEMBER: "The host does not know you. Ask for an invitation.",
-}
 _ENTROPY = b"hermit-invitation-link-v1:"
 
 
@@ -197,12 +187,13 @@ class AccessService:
             if member.state is MemberState.DENIED and invitation.revoked_at is not None:
                 return Admission.REVOKED, False
             return _admission_of(member.state), False
+        if member is not None and member.state is MemberState.ACTIVE:
+            # An invitation that is over does not take away an access that somebody has already.
+            return Admission.APPROVED, False
         if invitation.revoked_at is not None:
             return Admission.REVOKED, False
         if invitation.expires_at is not None and now >= invitation.expires_at:
             return Admission.EXPIRED, False
-        if member is not None and member.state is MemberState.ACTIVE:
-            return Admission.APPROVED, False
         if invitation.max_uses is not None and invitation.uses >= invitation.max_uses:
             return Admission.USED, False
         if self._is_blocked(address):

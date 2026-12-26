@@ -191,6 +191,10 @@ class ProfileService:
             port,
         )
 
+    def is_own_network(self, invitation: Invitation) -> bool:
+        """Whether this user hosts the network. Only one profile can be open at a time."""
+        return any(p.is_owner and p.network_id == invitation.network_id for p in self.all())
+
     def profile_of(self, invitation: Invitation) -> NetworkProfile | None:
         """The profile that already belongs to the network of an invitation."""
         for profile in self.all():

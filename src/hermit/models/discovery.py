@@ -15,6 +15,22 @@ class Freshness(StrEnum):
     OLD = "old"
 
 
+class PeerFilter(StrEnum):
+    ALL = "all"
+    RECENT = "recent"
+    CONTACTS = "contacts"
+    UNKNOWN = "unknown"
+    BLOCKED = "blocked"
+
+
+class PeerOrder(StrEnum):
+    LAST_ANNOUNCED = "last_announced"
+    FIRST_SEEN = "first_seen"
+    NAME = "name"
+    HOPS = "hops"
+    COUNT = "count"
+
+
 class Retention(StrEnum):
     """How long discovered users are stored."""
 

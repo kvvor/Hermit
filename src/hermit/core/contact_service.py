@@ -52,6 +52,10 @@ class ContactService:
         contacts = self._contacts.with_state(ContactState.ACCEPTED)
         return [contact for contact in contacts if contact.lxmf_address not in blocked]
 
+    def known(self) -> list[Contact]:
+        """All contacts and message requests, whether they are blocked or not."""
+        return [c for state in ContactState for c in self._contacts.with_state(state)]
+
     def add(self, name: str, address_text: str) -> Contact:
         """Add a contact. Works offline and says nothing about reachability.
 

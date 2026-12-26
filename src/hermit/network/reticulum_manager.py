@@ -13,9 +13,8 @@ from RNS.Interfaces.AutoInterface import AutoInterface
 from RNS.Interfaces.Interface import Interface
 from RNS.Interfaces.TCPInterface import TCPClientInterface
 
-from hermit.core.access_service import REFUSALS
 from hermit.core.errors import HermitError, NetworkError
-from hermit.models.access import Admission, JoinState, JoinStatus
+from hermit.models.access import REFUSALS, Admission, JoinState, JoinStatus
 from hermit.models.network import HostStatus, LanStatus, Membership, TcpState, TcpStatus
 from hermit.models.network_profile import AccessMode, ConnectionType, NetworkMode
 from hermit.models.tor import OnionState, OnionStatus, TorStatus
