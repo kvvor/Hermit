@@ -229,7 +229,7 @@ def test_crashed_process_is_replaced_and_the_service_returns_with_its_address(to
 def test_process_that_stops_to_answer_is_noticed(tor, monkeypatch):
     monkeypatch.setattr("hermit.network.tor.control._TIMEOUT", 0.5)
     tor.start()
-    assert tor.wait_until_ready(lambda: False)
+    wait(lambda: tor.status.is_connected)  # Ready is not enough: it comes a moment earlier.
     first = tor.process_id
     (tor.runtime / "hang").touch()
     wait(lambda: not tor.status.is_connected)
