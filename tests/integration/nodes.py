@@ -176,6 +176,8 @@ class Agent:
         self.address: str = started["address"]
         self.profile: str = started["profile"]
         self.first_status: dict = started["status"]
+        # Not the id of self._process: python.exe of a virtual environment only starts another one.
+        self.process_id: int = started["process_id"]
 
     def _read(self) -> None:
         assert self._process.stdout is not None

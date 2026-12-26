@@ -10,6 +10,8 @@ agent prints the results and every application event, also as JSON lines.
 import argparse
 import dataclasses
 import json
+import os
+import socket
 import sys
 import threading
 import time
@@ -21,6 +23,7 @@ from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
 from hermit.core.errors import HermitError
 from hermit.models.network_profile import NetworkMode
+from hermit.network import guard
 from hermit.network.network_config import NetworkConfig
 from hermit.network.private_interfaces import is_protected
 
@@ -47,6 +50,27 @@ def plain(value: object) -> object:
 
 class Inspection:
     """What a test wants to know about Reticulum itself. Commands begin with "test."."""
+
+    @staticmethod
+    def blocked_operations() -> int:
+        return guard.blocked_operations()
+
+    @staticmethod
+    def connect(host: str, port: int) -> str:
+        """Try to open a direct connection, as a forgotten piece of code would do it."""
+        try:
+            socket.create_connection((host, port), timeout=3).close()
+        except OSError as exc:
+            return type(exc).__name__
+        return "connected"
+
+    @staticmethod
+    def look_up(name: str) -> str:
+        try:
+            socket.getaddrinfo(name, 80)
+        except OSError as exc:
+            return type(exc).__name__
+        return "found"
 
     @staticmethod
     def interfaces() -> list[dict]:
@@ -78,6 +102,7 @@ def main() -> int:
     parser.add_argument("data_dir", type=Path)
     parser.add_argument("--tcp", type=int, help="connect the public profile to this local port")
     parser.add_argument("--window", action="store_true", help="open the real main window")
+    parser.add_argument("--saved", action="store_true", help="use the saved network settings")
     arguments = parser.parse_args()
 
     app = HermitApplication(AppPaths.resolve(arguments.data_dir), log_to_file=True, debug=True)
@@ -85,12 +110,13 @@ def main() -> int:
     app.events.subscribe(lambda event: write(event=type(event).__name__, **plain(event)))
     is_public = app.network_profile.mode is NetworkMode.PUBLIC
     network = None
-    if is_public:
+    if is_public and not arguments.saved:
         port = arguments.tcp
         network = NetworkConfig(False, port is not None, "127.0.0.1" if port else "", port or 0)
     app.start(network)
     write(
         event="Started",
+        process_id=os.getpid(),
         address=app.profile.lxmf_address,
         profile=app.network_profile.id,
         status=app.network_status,

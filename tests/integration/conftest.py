@@ -19,6 +19,7 @@ from nodes import (
 )
 
 from hermit.config.paths import AppPaths, ProfileLock
+from hermit.core import invitations
 from hermit.core.errors import ProfileInUseError
 from hermit.core.profile_service import ProfileService
 from hermit.models.network_profile import ConnectionType
@@ -97,11 +98,26 @@ class Private:
         """Save access data for the host on this computer, and select the new profile."""
         return self._create(name, password, port or self.port, is_host=False)
 
-    def host(self, name: str, *, password: str = PASSWORD) -> Path:
-        return self._create(name, password, self.port, is_host=True)
+    def host(self, name: str, *, password: str = PASSWORD, **options: object) -> Path:
+        return self._create(name, password, self.port, is_host=True, **options)
 
-    def _create(self, name: str, password: str, port: int, *, is_host: bool) -> Path:
-        self._passwords.add(password)
+    def join_invited(self, name: str, link: str) -> Path:
+        """Create the profile of somebody who has got an invitation, as the interface does."""
+        self._passwords.add(link)
+        return self._create(name, "", 0, is_host=False, link=link)
+
+    def _create(
+        self,
+        name: str,
+        password: str,
+        port: int,
+        *,
+        is_host: bool,
+        link: str | None = None,
+        **options: object,
+    ) -> Path:
+        if password:
+            self._passwords.add(password)
         data_dir = self.directory / name
         paths = AppPaths(data_dir)
         paths.create_directories()
@@ -110,13 +126,18 @@ class Private:
             "name": "Friends", "network_id": NETWORK_ID, "password": password,
             "user_name": name, "host": "127.0.0.1", "port": port,
         }  # fmt: skip
-        if is_host:
-            profile = profiles.create_private(
-                **values, connection=ConnectionType.TCP_HOST, hosting_enabled=True
-            )
+        if link is not None:
+            profile = profiles.join_with_invitation(invitations.decode(link), name)
+        elif is_host:
+            options = {"connection": ConnectionType.TCP_HOST} | options
+            if options["connection"] is ConnectionType.ONION_HOST:
+                values |= {"host": "", "port": 4242}
+            profile = profiles.create_private(**values, **options, hosting_enabled=True)
         else:
             profile = profiles.join_private(**values, connection=ConnectionType.TCP_CLIENT)
-        use_prepared_identity(self.prepared[name], profiles.paths_of(profile))
+        if not AppPaths(data_dir).for_profile(profile.id).root.joinpath("used").exists():
+            use_prepared_identity(self.prepared[name], profiles.paths_of(profile))
+            AppPaths(data_dir).for_profile(profile.id).root.joinpath("used").touch()
         profiles.select(profile.id)
         profiles.close()
         return data_dir
