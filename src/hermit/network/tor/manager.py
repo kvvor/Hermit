@@ -23,8 +23,8 @@ from hermit.network.tor.onion_service import OnionService
 
 log = logging.getLogger(__name__)
 
-#: Seconds until the process must have opened its control port.
-_START_TIMEOUT = 30.0
+#: Seconds until the process must have opened its control port. A virus scanner can delay it.
+_START_TIMEOUT = 120.0
 #: Without progress for this time, the network probably blocks Tor.
 _STALLED_SECONDS = 60.0
 #: Pauses before the process is started again. The last one is repeated.
@@ -42,6 +42,7 @@ NO_PROGRESS = (
     "block Tor."
 )
 NOT_ANSWERING = "Tor has started, but it does not answer."
+SILENT = "Tor does not answer at the moment. Hermit waits for it."
 CONFIGURATION_REFUSED = "Tor has refused its configuration. Details are in the log file."
 
 #: Answers of the SOCKS port. The numbers above 0xF0 are extensions of Tor for onion services.
@@ -224,7 +225,14 @@ class TorManager:
         self._directories.configuration.write_text(text, encoding="utf-8", newline="\n")
         process = self._start_process()
         port = self._wait_for_control_port(process)
-        control = ControlConnection(port, self._directories.cookie, self._on_event, self._wake_up)
+        control = ControlConnection(
+            port,
+            self._directories.cookie,
+            self._on_event,
+            self._wake_up,
+            self._on_silence,
+            lambda: self._is_stopping,
+        )
         with self._changed:
             self._control = control
         # From now on Tor ends as soon as this connection does.
@@ -353,6 +361,14 @@ class TorManager:
         self._set(self._status.state, progress, values.get("SUMMARY", ""))
         if "WARNING" in values:
             log.warning("Tor has a problem at %d %%: %s", progress, values["WARNING"])
+
+    def _on_silence(self) -> None:
+        """Do not show a connection while nobody knows whether there is one."""
+        log.warning("Tor does not answer at the moment")
+        status = self._status
+        if status.progress == 100:
+            self._has_circuit = False
+            self._set(TorState.DISCONNECTED, status.progress, status.step, SILENT)
 
     def _update_state(self) -> None:
         status = self._status

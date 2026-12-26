@@ -12,12 +12,18 @@ import re
 import secrets
 import socket
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-_TIMEOUT = 15.0
+#: Tor does not answer while it reads its stored network data, and this can take longer than
+#: fifteen seconds on a slow computer. Whoever gives up too early only makes Tor start again.
+_TIMEOUT = 120.0
+#: After this time without an answer nobody should believe any more that Tor works.
+_SILENT_SECONDS = 15.0
+_CHECK_SECONDS = 0.25
 _NONCE_BYTES = 32
 _SERVER_KEY = b"Tor safe cookie authentication server-to-controller hash"
 _CLIENT_KEY = b"Tor safe cookie authentication controller-to-server hash"
@@ -41,7 +47,8 @@ class ControlConnection:
     """One authenticated connection. It is closed for good after any error.
 
     ``on_event`` gets the text of every asynchronous event and ``on_closed`` nothing. Both are
-    called on the thread of this connection and must return quickly.
+    called on the thread of this connection and must return quickly. ``on_silence`` is called once
+    by a request that waits for a long time, and ``is_cancelled`` ends such a request.
     """
 
     def __init__(
@@ -50,8 +57,11 @@ class ControlConnection:
         cookie_file: Path,
         on_event: Callable[[str], None],
         on_closed: Callable[[], None],
+        on_silence: Callable[[], None] = lambda: None,
+        is_cancelled: Callable[[], bool] = lambda: False,
     ) -> None:
         self._on_event, self._on_closed = on_event, on_closed
+        self._on_silence, self._is_cancelled = on_silence, is_cancelled
         self._replies: queue.SimpleQueue[list[str] | None] = queue.SimpleQueue()
         self._lock = threading.Lock()
         self._is_closed = False
@@ -79,7 +89,7 @@ class ControlConnection:
                 raise ControlError("The control connection is closed.")
             try:
                 self._socket.sendall(command.encode("ascii") + b"\r\n")
-                reply = self._replies.get(timeout=_TIMEOUT)
+                reply = self._wait_for_reply()
             except (OSError, queue.Empty) as exc:
                 self.close()  # A late answer would otherwise belong to the next command.
                 raise ControlError("Tor does not answer.") from exc
@@ -106,6 +116,19 @@ class ControlConnection:
         self._socket.close()
 
     # --- Internal ---------------------------------------------------------------------------------
+
+    def _wait_for_reply(self) -> list[str] | None:
+        started, is_reported = time.monotonic(), False
+        while True:
+            try:
+                return self._replies.get(timeout=_CHECK_SECONDS)
+            except queue.Empty:
+                waited = time.monotonic() - started
+                if waited > _TIMEOUT or self._is_cancelled():
+                    raise
+            if waited > _SILENT_SECONDS and not is_reported:
+                is_reported = True
+                self._on_silence()
 
     def _authenticate(self, cookie_file: Path) -> None:
         """Prove that this program can read the cookie, and check that Tor can do it too.

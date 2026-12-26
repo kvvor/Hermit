@@ -237,6 +237,28 @@ def test_process_that_stops_to_answer_is_noticed(tor, monkeypatch):
     wait(lambda: tor.process_id not in (None, first) and tor.is_ready)
 
 
+def test_slow_process_is_not_replaced_but_not_shown_as_connected(tor, monkeypatch):
+    monkeypatch.setattr("hermit.network.tor.control._SILENT_SECONDS", 0.5)
+    tor.start()
+    wait(lambda: tor.status.is_connected)
+    first = tor.process_id
+    (tor.runtime / "hang").touch()
+    wait(lambda: not tor.status.is_connected)
+    assert tor.status.state is TorState.DISCONNECTED and "waits" in tor.status.problem
+    (tor.runtime / "hang").unlink()
+    wait(lambda: tor.status.is_connected)
+    assert tor.process_id == first
+
+
+def test_hermit_can_be_closed_while_tor_does_not_answer(tor):
+    tor.start()
+    wait(lambda: tor.status.is_connected)
+    (tor.runtime / "hang").touch()
+    time.sleep(1.5)  # Longer than the pause between two questions.
+    tor.stop()
+    assert tor.process_id is None and not tor._thread.is_alive()
+
+
 def test_published_is_only_said_after_a_confirmation(tor):
     (tor.runtime / "unpublished").touch()
     service = OnionService(1, 4242, None, lambda _key, _address: None)
