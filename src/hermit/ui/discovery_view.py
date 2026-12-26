@@ -126,7 +126,8 @@ class DiscoveryView(QWidget):
             chips.addWidget(button)
         chips.addStretch(1)
         self.filter_buttons[PeerFilter.ALL].setChecked(True)
-        self.filters.buttonClicked.connect(self._show)
+        # Not "clicked": screen readers only toggle a button that can be checked.
+        self.filters.buttonToggled.connect(lambda _, checked: self._show() if checked else None)
         self.order = ComboBox()
         self.order.setAccessibleName(strings.SORT_BY)
         self.order.setMinimumContentsLength(12)

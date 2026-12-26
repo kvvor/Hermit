@@ -5,7 +5,7 @@ import time
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QAccessible, QAccessibleActionInterface, QGuiApplication
 
 from fakes import ALICE, BOB, incoming
 from hermit.core.events import DiscoveryChanged
@@ -63,6 +63,24 @@ def test_navigation_returns_to_the_open_conversation(window, app):
     workspace.sidebar.tabs[Tab.MESSAGES].click()
     assert chat.isVisible() and chat.address == ALICE
     assert chat.composer.text() == "half a sentence"
+
+
+def toggle_like_a_screen_reader(button) -> None:
+    actions = QAccessible.queryAccessibleInterface(button).actionInterface()
+    actions.doAction(QAccessibleActionInterface.toggleAction())
+
+
+def test_sections_and_filters_work_with_a_screen_reader(window, app):
+    announce(app, ALICE)
+    view, tabs = window.workspace.discovery, window.workspace.sidebar.tabs
+    toggle_like_a_screen_reader(tabs[Tab.DISCOVERY])
+    assert view.isVisible() and not tabs[Tab.MESSAGES].isChecked()
+    app.events.publish(DiscoveryChanged())
+    assert shown(view) == [ALICE]
+    toggle_like_a_screen_reader(view.filter_buttons[PeerFilter.CONTACTS])
+    assert shown(view) == []
+    toggle_like_a_screen_reader(tabs[Tab.MESSAGES])
+    assert not view.isVisible()
 
 
 def test_contacts_are_listed_by_name_and_open_a_conversation(window, app, qtbot):

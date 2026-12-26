@@ -114,7 +114,10 @@ class Sidebar(GrainSurface):
         for tab in Tab:
             button = push_button(tab.value, "tab")
             button.setCheckable(True)
-            button.clicked.connect(lambda _=False, tab=tab: self.tab_chosen.emit(tab))
+            # Not "clicked": screen readers only toggle a button that can be checked.
+            button.toggled.connect(
+                lambda checked, tab=tab: self.tab_chosen.emit(tab) if checked else None
+            )
             group.addButton(button)
             self.tabs[tab] = button
             sections.addWidget(button, 1)
