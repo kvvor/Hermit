@@ -179,6 +179,9 @@ for name in ("alice", "bob"):
     Step "the Tor program of Alice was ended by force, and Hermit has noticed it"
     [void](Wait-Safely "alice" "Private Onion Network*")
     if ((Get-Tor "alice").ProcessId -eq $alicesTor.ProcessId) { throw "FAILED: Tor was not replaced" }
+    # The Tor program of Bob can take minutes to notice that the old connection is dead. A message
+    # that is sent before that ends as "Delivery status unknown", and is not sent again by itself.
+    [void](Wait-Safely "alice" "*1 member connected*" 240)
     Send-Text "bob" "Still there?"
     [void](Wait-Safely "alice" "*Still there[?]" 240)
     Step "Tor was started again, and a message has arrived over the new connection"
@@ -214,7 +217,7 @@ data = Path(os.environ["HERMIT_TEST_DATA"])
 link = os.environ["HERMIT_TEST_SECRET"]
 onion = invitations.decode(link).host.removesuffix(".onion")
 logs = [file for file in data.rglob("*.log*") if file.is_file()]
-assert len(logs) >= 4, logs
+assert len(logs) >= 2, logs  # One of each user. Tor has no log file of its own.
 for log in logs:
     text = log.read_text("utf-8")
     for value in (link[20:60], onion, "other side of Tor", "I can hear", "Traceback", "CRITICAL"):

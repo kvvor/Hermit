@@ -6,6 +6,7 @@
 .venv\Scripts\python.exe -m pytest -n auto            # everything
 .venv\Scripts\python.exe -m pytest -m "not network"   # unit and interface tests
 .venv\Scripts\python.exe -m pytest -m network         # real Reticulum processes
+.venv\Scripts\python.exe -m pytest -m tor -n 3        # real Reticulum processes and the real Tor network
 ```
 
 | Suite | What it uses |
@@ -13,19 +14,26 @@
 | `tests/unit` | Real services and SQLite, fake network |
 | `tests/ui` | The complete window with real services, fake network, no visible windows |
 | `tests/integration` | Separate processes with **real** RNS and LXMF, connected through a real transport node over TCP on the loopback interface. Nothing is mocked |
+| `tests/integration/test_tor_network.py` | The same through the **real Tor network**. Needs the Internet and `tools/fetch_tor.py`. Only runs with `-m tor` |
 
 The first two suites prove nothing about real networks. The third one does not replace the
 tests with two computers below, because it uses neither a real network nor a firewall.
 
 The network tests need four addresses with a proof of work. They are computed on the first
 run, which takes a few minutes, and kept in `.pytest_cache`. No test contacts a public node. After every
-scenario the logs of all nodes are searched for network passwords and message texts.
+scenario the logs of all nodes are searched for network passwords, invitations, onion addresses and message texts.
+
+The Tor tests only connect Hermit to itself, with one exception: one test asks for a connection to
+`www.torproject.org:443` through Tor and closes it again, to check name lookup and exits. During the tests the
+connection tables of Windows are read, to see that Hermit has no connection outside of this computer. The
+unit tests of the Tor process use a small replacement for `tor.exe`, and prove nothing about the real one.
 
 ## The packaged program
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1 `
-    -PreviousBuild dist\Hermit-0.1.0-alpha.1\Hermit.exe
+    -PreviousBuild dist\Hermit-0.2.0-alpha.1-<time>\Hermit.exe
+powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1
 ```
 
 Two copies of `Hermit.exe` are controlled through their real buttons and fields: update of a profile of
@@ -33,6 +41,13 @@ version 0.1, creating and joining a private network, contact, group, delivery, r
 restart, change of the network. All connections stay on this computer. It takes about two minutes. Do
 not use the keyboard meanwhile, because read receipts need an active window. The script deletes nothing and
 prints the folder with its temporary data.
+
+The second script does the same through the real Tor network: onion network, invitation, QR code read from the screen,
+approval, Discovery, messages, a killed Tor process, and a restart. It takes two to five minutes.
+
+`-Patience 3` gives both scripts three times as long for every step, for a slow computer or a slow Tor connection.
+`-WithoutFocus` (first script) and `-WithLink` (second script) leave out the only checks that need a visible screen: the
+read receipt, and the QR code. The scripts then print these checks as `NOT RUN`.
 
 ## Two users on one computer
 
@@ -44,11 +59,11 @@ prints the folder with its temporary data.
    ```
 
 2. In both windows choose a name, select **Create Identity**, then **Continue**.
-3. Alice: **Settings → Network → Create Network**. Enter a name, select **Generate password** and **Host Private
-   TCP Network**, choose the listen address `127.0.0.1`, switch **Enable hosting** on, and select **Create
-   network**. Copy the details and the password, then **Restart and switch**.
-4. Bob: **Settings → Network → Join Network**. Enter the values, with the host `127.0.0.1`. Select **Connect**.
-5. Bob must show "Private network connected".
+3. Alice: **Settings → Network → Create Network**. Enter a name, select **Host Private TCP Network**, choose the listen
+   address `127.0.0.1`, switch **Enable hosting** on, and select **Create network**, then **Restart and switch**.
+4. Alice: **Settings → Network → Create invitation**, with the address `127.0.0.1`. Copy the link.
+5. Bob: **Settings → Network → Join Network**. Paste the link and confirm. Alice selects **Review**, then **Approve**.
+   Bob must show "Private TCP Network". With **Host Private Onion Network** the same works through Tor.
 6. Bob: **Settings → Profile → Copy address**. Alice: **New conversation → New contact**.
 7. Send a message. After the creation of a network it can stay at "Searching for recipient" for one to three
    minutes, until Bob's address is prepared. This happens once.
@@ -73,9 +88,9 @@ Expected: "Delivered" on the sending side and the same text on the other side.
 
 | Step | Expected |
 |---|---|
-| B1. Create a Private Local Network on one computer, join on the other | "Private network connected" on both |
+| B1. Create a Private Local Network on one computer, join on the other | "Private Local Network" on both |
 | B2. Host a private TCP network with the address of the local network | The same, and messages in both directions |
-| B3. Join with a wrong password | "private network not verified", no message arrives |
+| B3. Join with a wrong password | "Connected — private network not verified", no message arrives |
 | B4. Close Hermit on the host | The other side shows no connection and stays in the private network |
 | B5. Start the host again | Connected again without a restart |
 | B6. Repeat B2 with two different Internet connections and a common VPN | As B2 |
@@ -118,10 +133,87 @@ group only in its own network.
 | Enter a wrong TCP port | "TCP disconnected" with a reason, the window stays usable |
 | Restore the network | The status recovers without a restart |
 
+### Test I: onion network
+
+The Russian guide `Hermit_0.3.0_Test_Guide_RU.txt` describes these steps for people without previous knowledge.
+
+| Step | Expected |
+|---|---|
+| I1. Host an onion network, and invite the other computer, in another place with another Internet connection | "Private Onion Network" on both, messages in both directions |
+| I2. Import the invitation from a saved picture of the QR code | The same network and fingerprint |
+| I3. Turn the Internet off on one side for some minutes | "Connection blocked", messages stay at "Waiting to send". Later they arrive |
+| I4. Remove the member | The other side is disconnected at once and cannot return |
+| I5. Update a profile that version 0.2 has used | All networks, contacts and messages are there |
+
 ### Test H: interoperability
 
 Repeat test A with Sideband or MeshChatX on one side. Text must arrive in both directions, both sides must show
 the delivery, and the other program must show nothing about receipts or groups.
+
+## Results for 0.3.0-alpha.1
+
+Tested on 2026-12-26 with Windows 11 (build 26300), Python 3.12.10, RNS 1.6.2, LXMF 1.3.2, PySide6 6.12.1 and Tor
+0.4.9.18, on **one** computer. "Real Tor" means the public Tor network, reached from this computer.
+
+| Test | Result |
+|---|---|
+| Unit tests (640) and interface tests (248) | PASSED |
+| Network tests with real RNS and LXMF over loopback TCP (34) | PASSED |
+| Discovery with real processes: announce, find, write without an address, second announcement, another network | PASSED |
+| Invitations over TCP with real processes: approval, expiration, uses, revocation, removal, rotated password | PASSED |
+| Tor tests with real processes and real Tor (6) | PASSED |
+| – two people in an onion network, messages in both directions | PASSED |
+| – group of three, read receipt, a member leaves and returns | PASSED |
+| – a new onion address closes old connections and needs a new invitation | PASSED |
+| – public mode through Tor with an own Reticulum node, and `www.torproject.org:443` through an exit | PASSED |
+| – Tor ends unexpectedly: no connection outside of this computer, messages wait and arrive later | PASSED |
+| – Hermit crashes: its Tor process ends | PASSED |
+| `Hermit.exe`: smoke test of the build script | PASSED |
+| `Hermit.exe`: `packaged_test.ps1`, with a profile that versions 0.1 and 0.2 have used before | PASSED, without the check of read receipts, see below |
+| `Hermit.exe`: `packaged_tor_test.ps1` with real Tor | PASSED. In 592 checks Hermit itself had no connection outside of this computer |
+| `Hermit.exe`: read a QR code from the real screen | PASSED with an earlier build. This part has not changed since |
+| Release archive: contents, checksums, no private files | PASSED |
+| Sleep of the computer for 45 minutes during a Tor session (not planned) | Hermit has reconnected by itself, see below |
+| Unplug the Internet connection during a Tor session | NOT RUN |
+| Two computers, in one or in different places | NOT RUN, only one computer was available |
+| Public Reticulum nodes of third parties through Tor | NOT RUN. Nobody was asked for permission |
+| Networks that block Tor | NOT RUN. Bridges are not supported |
+| Read receipts while the screen is locked | NOT RUN |
+| Sideband, MeshChatX and other LXMF programs | NOT RUN. A plain LXMF program was tested automatically |
+| Leak test with a packet capture | NOT RUN. The tables of Windows were checked, see below |
+| Windows 10, several monitors, scaling on a real screen | NOT RUN |
+| Linux, and the GitHub workflow | NOT RUN |
+
+How leaks were tested: during the Tor scenarios the TCP and UDP tables of Windows are read again and again for the process of
+Hermit. Any connection or listener that is not on this computer is a failure. In addition, direct connections, name lookups,
+listeners and local discovery are tried on purpose inside of a running Hermit, and have to be refused. That shows
+what the process has opened. It is no proof about other programs, and no independent audit.
+
+Findings of these tests:
+
+- **Fixed:** after **New address**, members who were connected through the old onion address stayed connected.
+- **Fixed:** the sections and filters did not open with a screen reader.
+- **Fixed:** PyInstaller had copied libraries of other programs into a trial build.
+- After the computer had woken up, the Tor process of a host was too slow to answer several times. Hermit started it
+  again, and the network was back after about two minutes with the same address.
+- **Fixed:** Tor is silent while it reads its stored network data. On a slow computer this took longer than the 15 seconds
+  that Hermit waited, so Hermit ended the process and started it again, for more than five minutes. Hermit now waits up to two
+  minutes, and shows no connection after 15 seconds of silence. This was probably also the reason for the slow
+  recovery after the computer had woken up.
+- **Slow Tor:** in the evening of the test day many connections of Tor stalled, timed out or were refused, also for Tor
+  processes without Hermit. Of 60 new ones only 24 were connected after 50 to 55 seconds, whatever their
+  settings were. `www.torproject.org` could not be opened directly from this network either. The cause is not known. For users
+  this means: the first connection can take from 20 seconds to several minutes.
+- **Not adopted:** to let a stalled Tor open its connections again was tried with 18 processes. It did not help: 6 of 9 were
+  connected with it, and 6 of 9 without it.
+- **Known limit:** when the Tor process of a host was ended by force, the member noticed it at once in two of four runs, and
+  after 1.6 and 2.7 minutes in the others. Hermit showed the network as connected until then, and in one run a
+  message ended as "Delivery status unknown". Afterwards it connected again by itself. See
+  [ONION_SERVICES.md](ONION_SERVICES.md).
+- **Slow processor:** at times the processor of the computer ran at a quarter of its speed. Five tests with time limits
+  failed then, and passed when they were repeated. One of them had a mistake of its own, which is corrected.
+- On a desktop that nobody sees, Windows gives no window the focus in the usual way, and every window believes to be active.
+  Read receipts were therefore tested on the visible desktop, with an earlier build. This part has not changed since.
 
 ## Results for 0.2.0-alpha.1
 

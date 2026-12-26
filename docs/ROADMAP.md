@@ -19,6 +19,7 @@ Nothing here is promised, and none of it is part of the current version.
 - Several networks at the same time, with one process for each
 - Transfer of the ownership of a group
 - Bridges for Tor, for places where Tor is blocked
+- An own check that notices a dead connection through Tor sooner
 - QR codes with a camera
 
 ## Later

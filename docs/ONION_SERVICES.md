@@ -68,5 +68,8 @@ new invitation continues with the same identity and history.
   others, because they are end-to-end encrypted.
 - Connections through Tor are slow. A message usually takes a few seconds, the first one after a start
   up to a minute.
+- If the host disappears suddenly, Tor may notice it only after some minutes (up to three in our tests). Until then Hermit
+  still shows the network as connected. A message that is sent in this time gets the state "Delivery status unknown", and
+  Hermit asks before it sends it again. After that Hermit connects again by itself.
 - Somebody who watches the Internet connection of the host for a long time may recognise patterns. That is a
   known limit of onion services.
