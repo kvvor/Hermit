@@ -62,6 +62,24 @@ class AddressAnnounced:
     at: float
 
 
+@dataclass(frozen=True, slots=True)
+class MembersChanged:
+    """Invitations or members of the hosted network changed."""
+
+    #: People who wait for a decision of the host.
+    pending: int
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryChanged:
+    """Users were discovered, updated or removed. Published at most a few times per second."""
+
+
+@dataclass(frozen=True, slots=True)
+class NetworkJoined:
+    """The host has accepted this user. The network is being connected."""
+
+
 Event = (
     MessageAdded
     | MessageUpdated
@@ -71,6 +89,9 @@ Event = (
     | InvalidMessageRejected
     | NetworkStatusChanged
     | AddressAnnounced
+    | MembersChanged
+    | DiscoveryChanged
+    | NetworkJoined
 )
 Subscriber = Callable[[Event], None]
 

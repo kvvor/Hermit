@@ -1,13 +1,15 @@
 """Runs the network stack on its own thread."""
 
 import logging
+import math
+import queue
 import threading
 import time
 from collections.abc import Callable, Iterable
 
 from hermit.core.errors import HermitError, NetworkError
 from hermit.models.network import NetworkPhase, NetworkStatus, TcpState
-from hermit.models.network_profile import NetworkMode
+from hermit.models.network_profile import NetworkMode, Transport
 from hermit.network import rns_compat
 from hermit.network.lxmf_service import LxmfService
 from hermit.network.reticulum_manager import ReticulumManager
@@ -15,10 +17,16 @@ from hermit.network.reticulum_manager import ReticulumManager
 log = logging.getLogger(__name__)
 
 _POLL_SECONDS = 1.0
+#: The computer was asleep if so much more time has passed between two looks at the network.
+_SLEEP_SECONDS = 30.0
 NOBODY_CONNECTED = (
     "Nobody is connected right now, so nobody would receive the announcement. Try again when "
     "the network is connected."
 )
+
+
+#: The user can announce once in this time. Other nodes ignore more frequent announcements.
+MANUAL_PAUSE = 30.0
 
 
 class AnnouncePolicy:
@@ -91,8 +99,10 @@ class NetworkController:
         on_status: Callable[[NetworkStatus], None],
         on_ready: Callable[[], None],
         on_announced: Callable[[], None],
+        transport: Transport = Transport.DIRECT,
     ) -> None:
         self._manager = manager
+        self._transport = transport
         self._lxmf = lxmf
         self._mode = mode
         self._ignored = ignored
@@ -100,14 +110,22 @@ class NetworkController:
         self._on_status = on_status
         self._on_ready = on_ready
         self._on_announced = on_announced
-        self._status = NetworkStatus(mode=mode)
+        self._status = NetworkStatus(mode=mode, transport=transport)
         self._policy = AnnouncePolicy()
         self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._actions: queue.SimpleQueue[Callable[[ReticulumManager], None]] = queue.SimpleQueue()
+        self._announced_at: float | None = None
         self._thread = threading.Thread(target=self._run, name="hermit-network", daemon=True)
 
     @property
     def status(self) -> NetworkStatus:
         return self._status
+
+    def submit(self, action: Callable[[ReticulumManager], None]) -> None:
+        """Run a change of the network on its thread, soon. It must not block for long."""
+        self._actions.put(action)
+        self._wake.set()
 
     def start(self) -> None:
         self._thread.start()
@@ -115,6 +133,8 @@ class NetworkController:
     def stop(self, timeout: float = 15.0) -> None:
         """Stop the network and wait until its state is saved."""
         self._stop.set()
+        self._wake.set()
+        self._manager.stop()
         if self._thread.is_alive():
             self._thread.join(timeout)
             if self._thread.is_alive():
@@ -124,11 +144,23 @@ class NetworkController:
         """Announce once because the user asked for it. Raises ``NetworkError`` on failure."""
         if not self._status.has_neighbours:
             raise NetworkError(NOBODY_CONNECTED)
+        seconds = self.announce_pause
+        if seconds > 0:
+            raise NetworkError(f"You can announce again in {seconds} seconds.")
         self._announce()
 
+    @property
+    def announce_pause(self) -> int:
+        """Seconds until the user can announce again."""
+        if self._announced_at is None:
+            return 0
+        return max(0, math.ceil(self._announced_at + MANUAL_PAUSE - time.monotonic()))
+
     def _announce(self) -> None:
+        self._manager.check_isolation()  # Never through an interface that is not allowed.
         self._lxmf.announce()
-        self._policy.announced(time.monotonic())
+        self._announced_at = time.monotonic()
+        self._policy.announced(self._announced_at)
         self._on_announced()
 
     def _run(self) -> None:
@@ -138,7 +170,18 @@ class NetworkController:
             self._lxmf.start(self._ignored())
             self._set_status(self._read_status())
             self._on_ready()
-            while not self._stop.wait(_POLL_SECONDS):
+            last = time.time()
+            while not self._stop.is_set():
+                self._wake.wait(_POLL_SECONDS)
+                self._wake.clear()
+                if self._stop.is_set():
+                    break
+                now = time.time()
+                if now - last > _SLEEP_SECONDS:
+                    log.info("The computer was asleep. Connections are opened again")
+                    self._manager.reconnect()
+                last = now
+                self._run_actions()
                 self._poll()
         except HermitError as exc:
             log.error("Network error: %s", exc)
@@ -150,6 +193,14 @@ class NetworkController:
             # Also after an error: nothing may stay connected that Hermit does not control.
             rns_compat.shut_down(self._lxmf.router)
             log.info("Network stopped")
+
+    def _run_actions(self) -> None:
+        while True:
+            try:
+                action = self._actions.get_nowait()
+            except queue.Empty:
+                return
+            action(self._manager)
 
     def _poll(self) -> None:
         self._manager.poll()
@@ -169,6 +220,11 @@ class NetworkController:
             mode=self._mode,
             host=self._manager.host_status(),
             membership=self._manager.membership(),
+            transport=self._transport,
+            tor=self._manager.tor_status(),
+            onion=self._manager.onion_status(),
+            joining=self._manager.join_status(),
+            is_removed=self._manager.is_removed,
         )
 
     def _set_status(self, status: NetworkStatus) -> None:
@@ -177,4 +233,8 @@ class NetworkController:
             self._on_status(status)
 
     def _fail(self, message: str) -> None:
-        self._set_status(NetworkStatus(NetworkPhase.ERROR, error=message, mode=self._mode))
+        self._set_status(
+            NetworkStatus(
+                NetworkPhase.ERROR, error=message, mode=self._mode, transport=self._transport
+            )
+        )

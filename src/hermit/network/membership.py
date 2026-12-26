@@ -50,8 +50,9 @@ class MembershipCheck:
         self._verified = False
         self._failures = 0
         self._next_check = 0.0
+        self._destination: RNS.Destination | None = None
         if answers:
-            destination = RNS.Destination(
+            destination = self._destination = RNS.Destination(
                 interface.ifac_identity, RNS.Destination.IN, RNS.Destination.SINGLE, *ASPECTS
             )
             # Whoever reaches this point has already sent packets with a valid access code.
@@ -80,6 +81,12 @@ class MembershipCheck:
             if self._verified:
                 return Membership.VERIFIED
             return Membership.NOT_VERIFIED if self._failures else Membership.UNKNOWN
+
+    def close(self) -> None:
+        """Stop answering, because the access data of the network change."""
+        self._reset()
+        if self._destination is not None:
+            RNS.Transport.deregister_destination(self._destination)
 
     def _continue(self, now: float) -> None:
         with self._lock:

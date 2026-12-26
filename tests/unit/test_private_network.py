@@ -8,6 +8,7 @@ import pytest
 from RNS.vendor.configobj import ConfigObj
 
 from hermit.core.errors import NetworkError
+from hermit.core.network_policy import NetworkPolicy
 from hermit.models.network import (
     HostStatus,
     LanStatus,
@@ -20,6 +21,7 @@ from hermit.models.network import (
 )
 from hermit.models.network_profile import ConnectionType, NetworkMode
 from hermit.network import membership, private_interfaces
+from hermit.network.connector import Connector
 from hermit.network.controller import AnnouncePolicy
 from hermit.network.membership import CHECK_TIMEOUT, REFRESH_INTERVAL, MembershipCheck
 from hermit.network.network_config import NetworkConfig, PrivateNetwork
@@ -45,9 +47,7 @@ def test_file_of_a_private_network_has_neither_interface_nor_secret(connection):
     assert dict(parsed["interfaces"]) == {}
     assert not parsed["reticulum"].as_bool("share_instance")
     assert not parsed["reticulum"].as_bool("discover_interfaces")
-    assert parsed["reticulum"].as_bool("enable_transport") == (
-        connection is ConnectionType.TCP_HOST
-    )
+    assert parsed["reticulum"].as_bool("enable_transport") == config.private.is_host
     assert PASSWORD not in text and "friends" not in text
 
 
@@ -63,9 +63,13 @@ def test_public_settings_never_reach_a_private_file():
     assert "node.example.org" not in text and "[[" not in text
 
 
-def test_host_does_not_forward_while_hosting_is_off():
-    config = private(ConnectionType.TCP_HOST, host="127.0.0.1", port=1)
-    assert "enable_transport = No" in render(config, None)
+def test_only_a_host_forwards_packets_and_never_from_another_interface():
+    """Hosting can be switched on while Hermit runs, but Reticulum reads this option only once."""
+    host = private(ConnectionType.TCP_HOST, host="127.0.0.1", port=1)
+    member = private(ConnectionType.TCP_CLIENT, host="127.0.0.1", port=1)
+    assert "enable_transport = Yes" in render(host, None)
+    assert "enable_transport = No" in render(member, None)
+    assert "[[" not in render(host, ["{ADAPTER}"])
 
 
 def test_local_only_file_has_no_tcp_interface():
@@ -87,6 +91,7 @@ def test_listener_refuses_connections_before_it_is_protected(monkeypatch):
         lambda self, handler: accepted.append(handler),
     )
     server = object.__new__(private_interfaces.ProtectedServerInterface)
+    server._gate = None
     server.ifac_identity = None
     server.incoming_connection("early")
     server.ifac_identity = object()
@@ -97,7 +102,7 @@ def test_listener_refuses_connections_before_it_is_protected(monkeypatch):
 def test_network_without_a_password_is_refused():
     with pytest.raises(NetworkError, match="not protected"):
         private_interfaces.add_private_interface(
-            PrivateNetwork("friends", "", ConnectionType.LAN), []
+            PrivateNetwork("friends", "", ConnectionType.LAN), [], Connector(NetworkPolicy())
         )
 
 

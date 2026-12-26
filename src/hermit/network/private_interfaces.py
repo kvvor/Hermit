@@ -12,15 +12,21 @@ the configuration file, where RNS expects it as readable text.
 import errno
 import logging
 import socket
+import threading
+from collections.abc import Callable
+from typing import Any
 
 import RNS
 from RNS.Interfaces.AutoInterface import AutoInterface
 from RNS.Interfaces.Interface import Interface
-from RNS.Interfaces.TCPInterface import TCPClientInterface, TCPServerInterface
+from RNS.Interfaces.TCPInterface import TCPServerInterface
 
 from hermit.core.errors import NetworkError
-from hermit.models.network_profile import ConnectionType
+from hermit.models.network_profile import AccessMode, ConnectionType
+from hermit.network.connector import Connector
+from hermit.network.gate import HostGate
 from hermit.network.network_config import PRIVATE_INTERFACE, PrivateNetwork
+from hermit.network.outbound_interface import OpenConnection, OutboundInterface
 
 log = logging.getLogger(__name__)
 
@@ -36,31 +42,94 @@ NOT_PROTECTED = (
 
 
 class ProtectedServerInterface(TCPServerInterface):
-    """Refuses connections until the access code is set.
+    """The listener of a hosted network.
 
-    RNS already listens when the interface object is created, but sets the access code a moment
-    later. A connection in between would stay unprotected for as long as it is open.
+    It refuses connections until the access code is set. RNS already listens when the interface
+    object is created, but sets the access code a moment later. A connection in between would
+    stay unprotected for as long as it is open.
+
+    With a gate it only passes on connections of members.
     """
 
-    def incoming_connection(self, handler: object) -> None:
+    def __init__(self, owner: object, host: str, port: int, gate: HostGate | None) -> None:
+        self._gate = gate
+        self._lock = threading.Lock()
+        self._members: dict[str, socket.socket] = {}
+        #: Connections that the gate has not let in.
+        self.refused = 0
+        options = {"name": PRIVATE_INTERFACE, "listen_ip": host, "listen_port": port}
+        super().__init__(owner, options)
+
+    @property
+    def local_port(self) -> int:
+        """The port on which this computer really listens."""
+        return self.server.server_address[1]
+
+    def incoming_connection(self, handler: Any) -> None:
+        """Called by RNS on a separate thread for every connection."""
         if self.ifac_identity is None:
             log.warning("Refused a connection that came before the listener was protected")
             return
-        super().incoming_connection(handler)
+        if self._gate is None:
+            super().incoming_connection(handler)
+            return
+        visitor = self._gate.check(handler.request)
+        if visitor is None:
+            self.refused += 1
+            return
+        with self._lock:
+            previous = self._members.get(visitor.address)
+            self._members[visitor.address] = handler.request
+        if previous is not None:
+            _hang_up(previous)  # Left over from a connection that was lost.
+        try:
+            # The member may have been removed since the check.
+            if self._gate.is_member(visitor):
+                super().incoming_connection(handler)
+        finally:
+            with self._lock:
+                if self._members.get(visitor.address) is handler.request:
+                    del self._members[visitor.address]
+
+    def disconnect(self, address: str) -> None:
+        """Close the connection of one member."""
+        with self._lock:
+            connection = self._members.get(address)
+        if connection is not None:
+            _hang_up(connection)
+
+    def disconnect_all(self) -> None:
+        for client in list(self.spawned_interfaces):
+            client.detach()
 
 
-def add_private_interface(network: PrivateNetwork, lan_devices: list[str]) -> Interface:
+def _hang_up(connection: socket.socket) -> None:
+    try:
+        connection.shutdown(socket.SHUT_RDWR)
+    except OSError as exc:
+        log.debug("The connection was already closed: %s", exc.strerror)
+
+
+def add_private_interface(
+    network: PrivateNetwork,
+    lan_devices: list[str],
+    connector: Connector,
+    gate: HostGate | None = None,
+    opener: OpenConnection | None = None,
+) -> Interface:
     """Create the interface of a private network and add it to the running Reticulum instance.
 
     Raises ``NetworkError`` if that fails. No other interface is ever used instead.
     """
     if not network.network_id or not network.password:
         raise NetworkError(NOT_PROTECTED)
-    if network.is_host:
+    if network.is_host and network.access is AccessMode.MEMBERS and gate is None:
+        raise NetworkError(NOT_PROTECTED)
+    if network.connection is ConnectionType.TCP_HOST:
         check_listen_address(network.host, network.port)
     interface = None
     try:
-        interface = _create(network, lan_devices)
+        interface = _create(network, lan_devices, connector, gate, opener)
         RNS.Reticulum.get_instance()._add_interface(
             interface,
             ifac_netname=network.network_id,
@@ -82,18 +151,59 @@ def add_private_interface(network: PrivateNetwork, lan_devices: list[str]) -> In
     return interface
 
 
-def _create(network: PrivateNetwork, lan_devices: list[str]) -> Interface:
-    options: dict[str, object] = {"name": PRIVATE_INTERFACE}
+def _create(
+    network: PrivateNetwork,
+    lan_devices: list[str],
+    connector: Connector,
+    gate: HostGate | None,
+    opener: OpenConnection | None,
+) -> Interface:
+    policy = connector.policy
     if network.connection is ConnectionType.LAN:
+        policy.authorize_lan()
         # Nodes only look for others with the same group, so other networks stay apart. This is
         # no protection. Everybody on the local network can see that such a group exists.
-        options |= {"group_id": network.network_id, "devices": lan_devices}
+        options = {
+            "name": PRIVATE_INTERFACE,
+            "group_id": network.network_id,
+            "devices": lan_devices,
+        }
         return AutoInterface(RNS.Transport, options)
-    if network.is_host:
-        options |= {"listen_ip": network.host, "listen_port": network.port}
-        return ProtectedServerInterface(RNS.Transport, options)
-    options |= {"target_host": network.host, "target_port": network.port}
-    return TCPClientInterface(RNS.Transport, options)
+    if network.connection is ConnectionType.ONION_HOST:
+        # Only Tor connects to this port, so nobody outside of this computer can reach it. The
+        # system chooses a free one, and several networks never get into each other's way.
+        return ProtectedServerInterface(RNS.Transport, "127.0.0.1", 0, gate)
+    if network.connection is ConnectionType.TCP_HOST:
+        policy.authorize_listening(network.host)
+        return ProtectedServerInterface(RNS.Transport, network.host, network.port, gate)
+    if opener is None:
+
+        def opener(is_cancelled: Callable[[], bool]) -> socket.socket:
+            return connector.open(network.host, network.port, is_cancelled)
+
+    return OutboundInterface(
+        RNS.Transport,
+        PRIVATE_INTERFACE,
+        network.host,
+        network.port,
+        opener,
+        uses_tor=connector.tor is not None,
+    )
+
+
+def set_access_code(interface: Interface, network_id: str, password: str) -> None:
+    """Change the password of a running interface, with the same calculation as in RNS."""
+    origin = RNS.Identity.full_hash(
+        RNS.Identity.full_hash(network_id.encode("utf-8"))
+        + RNS.Identity.full_hash(password.encode("utf-8"))
+    )
+    key = RNS.Cryptography.hkdf(
+        length=64, derive_from=origin, salt=RNS.Reticulum.IFAC_SALT, context=None
+    )
+    identity = RNS.Identity.from_bytes(key)
+    interface.ifac_netname, interface.ifac_netkey = network_id, password
+    interface.ifac_key, interface.ifac_identity = key, identity
+    interface.ifac_signature = identity.sign(RNS.Identity.full_hash(key))
 
 
 def is_protected(interface: Interface) -> bool:

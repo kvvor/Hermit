@@ -6,8 +6,10 @@ from collections.abc import Callable
 
 from hermit.config.settings import Settings
 from hermit.core import protocol
+from hermit.core.access_service import AccessService
 from hermit.core.capabilities import Capabilities
 from hermit.core.contact_service import ContactService
+from hermit.core.discovery_service import DiscoveryService
 from hermit.core.event_outbox import EventOutbox
 from hermit.core.events import Event
 from hermit.core.group_messages import GroupMessages
@@ -75,6 +77,9 @@ class Services:
         self.capabilities = Capabilities(PeerCapabilityRepository(database), now)
         self.outbound = OutboundWorker(self.capabilities, timings, clock or time.monotonic)
         self.contacts = ContactService(database, contacts, messages, blocked, own_address, publish)
+        self.discovery = DiscoveryService(database, own_address, settings, publish, now)
+        #: Only used if this profile hosts a private network.
+        self.access = AccessService(database, self.contacts.is_blocked, publish, now)
         self.outbox = EventOutbox(
             OutboxRepository(database),
             self.outbound.enqueue,
@@ -139,6 +144,7 @@ class Services:
         self.group_messages.start(NOT_SENT_BEFORE_EXIT, UNKNOWN_AFTER_EXIT)
         self.messaging.start()
         self.outbox.start()
+        self.discovery.start()
 
     def attach(self, transport: MessageTransport) -> None:
         self.contacts.attach(transport)
@@ -151,6 +157,7 @@ class Services:
         self.messaging.detach()
 
     def stop(self) -> None:
+        self.discovery.stop()
         self.outbox.stop()
         self.messaging.stop()
 

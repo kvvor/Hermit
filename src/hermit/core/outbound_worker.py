@@ -43,8 +43,9 @@ type Report = Callable[[DeliveryStatus, str | None, str | None], None]
 class OutboundTimings:
     """Limits in seconds. Tests use shorter ones."""
 
-    #: How long a message waits for any network interface.
-    network_timeout: float = 45.0
+    #: How long a message waits for any network interface. ``None`` means that it waits until
+    #: the network is back or Hermit is closed.
+    network_timeout: float | None = 45.0
     #: How long path and identity discovery may take.
     discovery_timeout: float = 120.0
     #: Minimum time between two path requests for the same address.
@@ -197,8 +198,12 @@ class OutboundWorker:
             self._give_up(job, reason)
             return
         if transport is None or not transport.network_available():
-            if now - job.enqueued_at >= limits.network_timeout:
+            limit = limits.network_timeout
+            if limit is not None and now - job.enqueued_at >= limit:
                 self._give_up(job, NO_NETWORK)
+            elif job.discovery_started_at is not None:
+                job.discovery_started_at = None  # The search starts again later.
+                self._report(job.item, DeliveryStatus.PENDING)
             return
 
         address = job.item.address
