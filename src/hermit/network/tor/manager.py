@@ -171,10 +171,10 @@ class TorManager:
         """Offer this onion service, or none. It is created again whenever Tor starts again."""
         with self._changed:
             old, self._service = self._service, service
-            control = self._control if self.is_ready else None
+            control, is_ready = self._control, self.is_ready
         if old is not None:
             old.remove(control)
-        if service is not None and control is not None:
+        if service is not None and control is not None and is_ready:
             self._create_service(service, control)
 
     # --- The thread -------------------------------------------------------------------------------
@@ -304,6 +304,8 @@ class TorManager:
             service.create(control)
         except ControlError as exc:
             log.error("%s", exc)
+        if self._service is not service:
+            service.remove(control)  # It was replaced by another thread in the meantime.
 
     def _clean_up(self) -> None:
         """End the process of this session, and only this one."""

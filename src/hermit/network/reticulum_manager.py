@@ -440,6 +440,9 @@ class ReticulumManager:
         if self._service is not None:
             log.info("The onion address is replaced")
             self._publish(None)
+            # Tor only refuses new connections. Those through the old address would stay open.
+            if isinstance(self._private_interface, ProtectedServerInterface):
+                self._private_interface.disconnect_all()
 
     def change_host_password(self, password: str) -> None:
         """Every member has to connect again, and gets the new password by doing so."""

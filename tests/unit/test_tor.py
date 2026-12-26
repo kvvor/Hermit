@@ -249,6 +249,31 @@ def test_published_is_only_said_after_a_confirmation(tor):
     assert not service.status.is_reachable
 
 
+class Control:
+    """A control connection that only writes down the commands."""
+
+    is_closed = False
+
+    def __init__(self) -> None:
+        self.commands: list[str] = []
+        self.while_creating = lambda: None
+
+    def request(self, command: str) -> list[str]:
+        self.commands.append(command)
+        if command.startswith("ADD_ONION"):
+            self.while_creating()
+        return [f"ServiceID={fake_tor.ONION}", "PrivateKey=ED25519-V3:key"]
+
+
+def test_replaced_service_is_removed_even_if_it_was_just_being_created(tor):
+    control, old = Control(), OnionService(1, 4242, None, lambda _key, _address: None)
+    tor.set_service(old)
+    control.while_creating = lambda: tor.set_service(None)  # As another thread would do it.
+    tor._create_service(old, control)
+    assert control.commands[-1] == f"DEL_ONION {fake_tor.ONION}"
+    assert old.status.state is OnionState.DISABLED
+
+
 def test_two_instances_do_not_share_anything(tor, tmp_path):
     other = TorManager(Bundle(tmp_path, load_manifest()), TorDirectories(tmp_path / "other"))
     tor.start()
