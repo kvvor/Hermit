@@ -1,7 +1,7 @@
 """Truthful display of the network status."""
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPaintEvent, QPen
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QKeyEvent, QMouseEvent, QPainter, QPaintEvent, QPen
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QWidget
 
 from hermit.models.network import NetworkState, NetworkStatus
@@ -10,16 +10,22 @@ from hermit.ui import icons, strings
 from hermit.ui.components.widgets import ElidedLabel, set_tooltip
 from hermit.ui.theme import COLORS
 
+_BROKEN = (NetworkState.ERROR, NetworkState.BLOCKED, NetworkState.JOIN_REFUSED)
+_IN_PROGRESS = (
+    NetworkState.INITIALIZING,
+    NetworkState.TOR_CONNECTING,
+    NetworkState.TCP_CONNECTING,
+    NetworkState.JOINING,
+)
+
 
 def status_color(status: NetworkStatus) -> str:
     """Green only if another node was actually observed."""
-    if status.headline is NetworkState.ERROR:
+    if status.headline in _BROKEN:
         return COLORS.error
     if status.has_evidence_of_peers:
         return COLORS.connected
-    if status.headline in (NetworkState.INITIALIZING, NetworkState.TCP_CONNECTING):
-        return COLORS.connecting
-    return COLORS.disconnected
+    return COLORS.connecting if status.headline in _IN_PROGRESS else COLORS.disconnected
 
 
 class StatusDot(QWidget):
@@ -79,13 +85,24 @@ class NetworkLabel(QWidget):
 
 
 class StatusView(QWidget):
-    def __init__(self) -> None:
+    """The state in two lines. In the sidebar it opens the connection details."""
+
+    clicked = Signal()
+
+    def __init__(self, *, clickable: bool = False) -> None:
         super().__init__()
+        self._is_clickable = clickable
+        if clickable:
+            self.setObjectName("status")
+            self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self._dot = StatusDot()
         self.headline = ElidedLabel()
         self.detail = ElidedLabel(role="small")
         layout = QGridLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        margin = 6 if clickable else 0
+        layout.setContentsMargins(margin, margin // 2, margin, margin // 2)
         layout.setHorizontalSpacing(8)
         layout.setVerticalSpacing(1)
         layout.addWidget(self._dot, 0, 0)
@@ -101,3 +118,14 @@ class StatusView(QWidget):
         self.detail.setText(detail)
         self.setAccessibleName(f"{headline}. {detail}")
         set_tooltip(self, detail)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._is_clickable and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        keys = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
+        if self._is_clickable and event.key() in keys:
+            self.clicked.emit()
+            return
+        super().keyPressEvent(event)

@@ -270,8 +270,9 @@ def test_long_list_can_be_scrolled(qtbot):
 class FakeCheck:
     started: "FakeCheck | None" = None
 
-    def __init__(self, host, port, report):
+    def __init__(self, host, port, report, timeout, connect):
         self.target, self.report, self.cancelled = (host, port), report, False
+        self.timeout, self.connect, self.problem = timeout, connect, None
 
     def start(self):
         FakeCheck.started = self

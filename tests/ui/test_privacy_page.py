@@ -23,18 +23,20 @@ def announcing(app, monkeypatch):
     """Lets announcements succeed as long as ``announcing.error`` is not set."""
 
     class Announcing:
-        count, error = 0, None
+        count, pause, error = 0, 0, None
 
         def announce(self):
             if self.error:
                 raise self.error
             self.count += 1
+            self.pause = 30
             app.has_announced = True
             app.settings.update(last_announced_at=1_800_000_000.0)
             app.events.publish(AddressAnnounced(1_800_000_000.0))
 
     announcing = Announcing()
     monkeypatch.setattr(app, "announce", announcing.announce)
+    monkeypatch.setattr(type(app), "announce_pause", property(lambda _: announcing.pause))
     monkeypatch.setattr(type(app), "network_status", CONNECTED)
     return announcing
 
@@ -133,11 +135,16 @@ def test_announcing_reports_success_time_and_pause(window, app, qtbot, announcin
     page = open_page(window, NETWORK)
     assert page.last_announcement.text() == "Last announcement: Never"
     page.announce_button.click()
-    assert page.announce_note.text() == "Announcement sent"
+    text = page.announce_note.text()
+    assert text == "Announcement sent. You can announce again in 30 seconds."
     assert announcing.count == 1
     assert not page.announce_button.isEnabled()  # For a moment, against accidental repetition.
     qtbot.waitUntil(lambda: "Never" not in page.last_announcement.text())
     assert not app.settings.current.auto_announce
+
+    announcing.pause = 0
+    qtbot.waitUntil(page.announce_button.isEnabled)  # The page counts down by itself.
+    assert page.announce_note.text() == "Announcement sent."
 
 
 def test_failed_announcement_shows_the_reason(window, announcing):

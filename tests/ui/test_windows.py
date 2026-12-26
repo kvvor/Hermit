@@ -20,6 +20,7 @@ from hermit.models.network import LanStatus, NetworkPhase, NetworkStatus, TcpSta
 from hermit.ui import strings, theme
 from hermit.ui.components.status_view import status_color
 from hermit.ui.dialogs import ConfirmDialog, ContactDialog
+from hermit.ui.main_window import Tab
 from hermit.ui.settings_dialog import NETWORK, SettingsDialog
 from hermit.ui.theme import COLORS
 
@@ -274,9 +275,10 @@ def test_everything_can_be_reached_with_the_tab_key(window, app, qtbot):
     sidebar = window.workspace.sidebar
     sidebar.search.setFocus()
     order = [
-        sidebar.search, sidebar.new_conversation, sidebar.conversations, sidebar.settings_button,
-        chat.copy_button, chat.edit_button, chat.block_button, chat.delete_button, chat.history,
-        chat.composer.edit, chat.composer.send, sidebar.search,
+        sidebar.search, sidebar.new_conversation, sidebar.conversations, sidebar.status,
+        sidebar.settings_button, chat.copy_button, chat.edit_button, chat.block_button,
+        chat.delete_button, chat.history, chat.composer.edit, chat.composer.send,
+        sidebar.tabs[Tab.MESSAGES], sidebar.search,
     ]  # fmt: skip
     for current, following in pairwise(order):
         assert window.focusWidget() is current
@@ -455,7 +457,7 @@ def test_status_is_shown_and_green_needs_evidence(window, app, qtbot):
 
     refused = TcpStatus(TcpState.DISCONNECTED, "x:1", "The endpoint refused the connection.")
     app.events.publish(NetworkStatusChanged(running(tcp=refused)))
-    qtbot.waitUntil(lambda: view.headline.text() == "TCP disconnected")
+    qtbot.waitUntil(lambda: view.headline.text() == "Disconnected")
     assert view.detail.text() == "The endpoint refused the connection."
 
 

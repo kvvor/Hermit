@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QFrame,
+    QHBoxLayout,
     QListWidget,
     QListWidgetItem,
     QStackedWidget,
@@ -14,11 +15,21 @@ from PySide6.QtWidgets import (
 from hermit.application import HermitApplication
 from hermit.config.settings import MessagePolicy
 from hermit.ui import strings
-from hermit.ui.components.forms import ChoiceGroup, Section, divided, new_page, row
+from hermit.ui.components.forms import (
+    ChoiceGroup,
+    ComboBox,
+    Section,
+    divided,
+    field,
+    new_page,
+    row,
+)
 from hermit.ui.components.two_line_delegate import DETAIL_ROLE, TwoLineDelegate
 from hermit.ui.components.widgets import label, push_button
+from hermit.ui.dialogs import ConfirmDialog
 
 _ADDRESS = Qt.ItemDataRole.UserRole
+_LIMITS = (100, 500, 1000, 5000, 10_000)
 
 
 class PrivacyPage(QWidget):
@@ -36,6 +47,7 @@ class PrivacyPage(QWidget):
         for section in (
             self._policy_section(),
             self._receipts_section(),
+            self._discovery_section(),
             self._blocked_section(),
             self._announce_section(),
         ):
@@ -64,6 +76,60 @@ class PrivacyPage(QWidget):
         section = divided(strings.READ_RECEIPTS)
         section.body.addWidget(self.receipts_checkbox)
         section.body.addWidget(label(strings.READ_RECEIPTS_HINT, "small", wrap=True))
+        return section
+
+    def _discovery_section(self) -> QWidget:
+        settings = self._app.settings.current
+        self.discovery_checkbox = QCheckBox(
+            strings.DISCOVERY_SHOW, checked=settings.discovery_enabled
+        )
+        self.history_checkbox = QCheckBox(
+            strings.DISCOVERY_SAVE, checked=settings.discovery_history
+        )
+        self.hide_blocked_checkbox = QCheckBox(
+            strings.DISCOVERY_HIDE_BLOCKED, checked=settings.discovery_hide_blocked
+        )
+        self.retention = ComboBox()
+        self.retention.addItem(strings.SESSION_ONLY, None)
+        for retention, text in strings.RETENTIONS.items():
+            self.retention.addItem(text, retention)
+        self.limit = ComboBox()
+        for limit in sorted({*_LIMITS, settings.discovery_limit}):
+            self.limit.addItem(str(limit), limit)
+        self.limit.setCurrentIndex(self.limit.findData(settings.discovery_limit))
+        self.clear_button = push_button(strings.CLEAR_DISCOVERY, icon="trash")
+        self.clear_button.clicked.connect(self._ask_to_clear)
+        self.discovery_note = label(role="success", wrap=True)
+        self._show_history()
+
+        self.discovery_checkbox.toggled.connect(
+            lambda enabled: self._save_discovery(discovery_enabled=enabled)
+        )
+        self.history_checkbox.toggled.connect(
+            lambda enabled: self._save_discovery(discovery_history=enabled)
+        )
+        self.hide_blocked_checkbox.toggled.connect(
+            lambda enabled: self._save_discovery(discovery_hide_blocked=enabled)
+        )
+        self.retention.activated.connect(self._save_retention)
+        self.limit.activated.connect(
+            lambda _: self._save_discovery(discovery_limit=self.limit.currentData())
+        )
+        section = divided(strings.DISCOVERY)
+        section.body.addWidget(self.discovery_checkbox)
+        section.body.addWidget(label(strings.DISCOVERY_SHOW_HINT, "small", wrap=True))
+        section.body.addWidget(self.history_checkbox)
+        section.body.addWidget(label(strings.DISCOVERY_SAVE_HINT, "small", wrap=True))
+        section.body.addWidget(self.hide_blocked_checkbox)
+        section.body.addSpacing(4)
+        lists = QHBoxLayout()
+        lists.setSpacing(12)
+        lists.addLayout(field(strings.DISCOVERY_KEEP, self.retention), 3)
+        lists.addLayout(field(strings.DISCOVERY_LIMIT, self.limit), 2)
+        section.body.addLayout(lists)
+        section.body.addLayout(row(self.clear_button))
+        section.body.addWidget(self.discovery_note)
+        section.body.addWidget(label(strings.DISCOVERY_INDEPENDENT, "small", wrap=True))
         return section
 
     def _blocked_section(self) -> QWidget:
@@ -123,6 +189,40 @@ class PrivacyPage(QWidget):
 
     def _save_policy(self) -> None:
         self._app.update_settings(message_policy=self.policy.value)
+
+    def _show_history(self) -> None:
+        """Without a history, the list exists as long as Hermit runs."""
+        settings = self._app.settings.current
+        kept = settings.discovery_retention if settings.discovery_history else None
+        self.retention.setCurrentIndex(self.retention.findData(kept))
+        for control in (self.history_checkbox, self.retention, self.limit):
+            control.setEnabled(settings.discovery_enabled)
+        self.hide_blocked_checkbox.setEnabled(settings.discovery_enabled)
+
+    def _save_discovery(self, **changes: object) -> None:
+        self._app.update_settings(**changes)
+        self.discovery_note.setText("")
+        self._show_history()
+
+    def _save_retention(self) -> None:
+        retention = self.retention.currentData()
+        if retention is not None:
+            self._save_discovery(discovery_retention=retention)
+        self.history_checkbox.setChecked(retention is not None)
+
+    def _ask_to_clear(self) -> None:
+        dialog = ConfirmDialog(
+            self.window(),
+            strings.CLEAR_DISCOVERY_TITLE,
+            strings.CLEAR_DISCOVERY_TEXT,
+            strings.CLEAR,
+        )
+        dialog.confirmed.connect(lambda _: self._clear())
+        dialog.open()
+
+    def _clear(self) -> None:
+        self._app.discovery.clear()
+        self.discovery_note.setText(strings.CLEARED)
 
     def _unblock(self) -> None:
         for item in self.blocked.selectedItems():

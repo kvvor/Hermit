@@ -32,13 +32,14 @@ def new_page(title: str) -> tuple[QWidget, QVBoxLayout]:
     return page, layout
 
 
-def scrollable(content: QWidget) -> QScrollArea:
+def scrollable(content: QWidget | None = None) -> QScrollArea:
     area = QScrollArea()
     area.setWidgetResizable(True)
     area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     area.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     area.viewport().setAutoFillBackground(False)
-    area.setWidget(content)
+    if content is not None:
+        area.setWidget(content)
     return area
 
 

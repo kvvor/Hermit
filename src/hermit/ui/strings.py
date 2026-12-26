@@ -2,6 +2,16 @@
 
 from hermit.config.settings import MessagePolicy
 from hermit.core.endpoint_check import EndpointResult
+from hermit.models.access import (
+    REFUSALS,
+    Admission,
+    HostedInvitation,
+    Invitation,
+    JoinState,
+)
+from hermit.models.access import MemberState as AccessState
+from hermit.models.contact import ContactState
+from hermit.models.discovery import Freshness, PeerFilter, PeerOrder, Retention
 from hermit.models.group import Group, GroupState, MemberState
 from hermit.models.message import DeliveryStatus, GroupProgress
 from hermit.models.network import Membership, NetworkState, NetworkStatus, TcpState
@@ -10,7 +20,10 @@ from hermit.models.network_profile import (
     NetworkMode,
     NetworkProfile,
     ProfileState,
+    Transport,
+    is_onion_name,
 )
+from hermit.models.tor import OnionState, OnionStatus, TorState, TorStatus
 
 # General
 CANCEL = "Cancel"
@@ -26,7 +39,7 @@ TAGLINE = "Private communication over Reticulum."
 CHOOSE_NAME = "Choose a display name"
 CREATE_IDENTITY = "Create Identity"
 IDENTITY_IS_LOCAL = "Your identity is generated and stored on this device."
-NAME_IS_PUBLIC = "The name is announced to the network together with your address."
+NAME_IS_PUBLIC = "Others only see the name if you share it, for example in a group."
 YOUR_ADDRESS = "Your LXMF address"
 SHARE_ADDRESS = "Others need this address to write to you. You can always find it in the settings."
 CONTINUE = "Continue"
@@ -50,7 +63,89 @@ GROUP_TAGS = {
 }
 CONVERSATION_LIST = "Conversations"
 
+MESSAGES = "Messages"
+DISCOVERY = "Discovery"
+NAVIGATION = "Sections"
+NO_ACCEPTED_CONTACTS = "No contacts yet"
+
+# Discovery
+SEARCH_PEERS = "Search by name or address"
+PEER_LIST = "Discovered users"
+PEER_FILTERS = {
+    PeerFilter.ALL: "All",
+    PeerFilter.RECENT: "Recent",
+    PeerFilter.CONTACTS: "Contacts",
+    PeerFilter.UNKNOWN: "Unknown",
+    PeerFilter.BLOCKED: "Blocked",
+}
+PEER_FILTER_HINTS = {
+    PeerFilter.ALL: "Everybody whose announcement was received",
+    PeerFilter.RECENT: "Announced within the last 30 minutes",
+    PeerFilter.CONTACTS: "Addresses that are in your contacts",
+    PeerFilter.UNKNOWN: "Addresses that are not in your contacts",
+    PeerFilter.BLOCKED: "Addresses that you have blocked",
+}
+SORT_BY = "Sort by"
+PEER_ORDERS = {
+    PeerOrder.LAST_ANNOUNCED: "Last announced",
+    PeerOrder.FIRST_SEEN: "First discovered",
+    PeerOrder.NAME: "Name",
+    PeerOrder.HOPS: "Hops",
+    PeerOrder.COUNT: "Announcements",
+}
+UNNAMED_PEER = "Unnamed user"
+CONTACT_TAG = "Contact"
+BLOCKED_TAG = "Blocked"
+NOBODY_DISCOVERED = "Nobody discovered yet"
+NOBODY_DISCOVERED_TEXT = (
+    "Users appear here when they announce their address in this network. That can take a while. "
+    "You do not have to announce yourself to see them."
+)
+NOBODY_MATCHES = "Nobody matches this search or filter"
+DISCOVERY_IS_OFF = "Discovery is switched off"
+DISCOVERY_IS_OFF_TEXT = "Hermit does not remember who announces an address. Messages work as usual."
+OPEN_PRIVACY_SETTINGS = "Open privacy settings"
+SEND_MESSAGE = "Send message"
+MORE_ACTIONS = "More actions"
+SHOW_DETAILS = "Show details"
+CLOSE_DETAILS = "Close details"
+REMOVE_FROM_DISCOVERY = "Remove from discovery"
+REMOVED_MAY_RETURN = (
+    "Only removes the entry from this list. It appears again if another announcement is received."
+)
+FIRST_DISCOVERED = "First discovered"
+LAST_ANNOUNCED = "Last announced"
+ROUTE_DISTANCE = "Route distance"
+RECEIVED_THROUGH = "Received through"
+ANNOUNCEMENT_COUNT = "Announcements"
+ANNOUNCED_NAME = "Announced name"
+CONTACT_STATUS = "Contact status"
+CONTACT_STATES = {
+    None: "Not a contact",
+    ContactState.ACCEPTED: "In your contacts",
+    ContactState.REQUEST: "Message request",
+}
+VERIFICATION = "Verification"
+NOT_VERIFIED = "Not verified"
+UNKNOWN = "Unknown"
+PEER_NOTE = (
+    "The name was chosen by this user and proves nothing. An announcement does not tell whether "
+    "somebody is online."
+)
+FRESHNESS = {
+    Freshness.NEW: "Announced within the last 5 minutes",
+    Freshness.RECENT: "Announced within the last 30 minutes",
+    Freshness.OLD: "Announced more than 30 minutes ago",
+}
+AUTO_ANNOUNCE_STATE = "Automatic announcements: {state}"
+ON, OFF = "On", "Off"
+ANNOUNCE_MYSELF = "Announce myself"
+
 # Chat
+NEW_CONVERSATION_NOTE = (
+    "This user is not in your contacts. Your first message adds the address to them, so that you "
+    "can receive the answer. Nobody has verified who uses this address."
+)
 EMPTY_STATE = "Select a conversation, add a contact or create a group."
 TYPE_MESSAGE = "Type a message…"
 SEND = "Send message (Enter)"
@@ -195,6 +290,85 @@ MISSING_RECEIPT_NOTE = (
 GROUP_PROGRESS_TOOLTIP = "Confirmed deliveries and read receipts of all recipients. {hint}"
 GROUP_PROGRESS_HINT = "Select Info to see every recipient."
 
+# Connection details
+CONNECTION_DETAILS = "Connection details"
+NETWORK_SETTINGS = "Network settings"
+RETRY_CONNECTION = "Retry connection"
+FACT_PROFILE = "Network profile"
+FACT_MODE = "Network mode"
+FACT_TRANSPORT = "Transport"
+FACT_TOR = "Tor"
+FACT_ONION = "Onion service"
+FACT_ENDPOINT = "Endpoint"
+FACT_RETICULUM = "Reticulum"
+FACT_MEMBERS = "Members connected"
+FACT_DISCOVERY = "Local discovery"
+FACT_DIRECT = "Direct TCP"
+FACT_KILL_SWITCH = "Kill Switch"
+FACT_ANNOUNCEMENTS = "Announcements"
+FACT_RECEIPTS = "Read receipts"
+ENABLED, DISABLED, BLOCKED = "Enabled", "Disabled", "Blocked"
+ACTIVE, AUTOMATIC, MANUAL_ONLY = "Active", "Automatic", "Only manually"
+TRANSPORTS = {Transport.DIRECT: "Direct TCP", Transport.TOR: "Tor"}
+TRANSPORT_LOCAL = "Local network"
+TRANSPORT_HOST = "Direct TCP, hosted here"
+TRANSPORT_ONION = "Tor Onion Service"
+TOR_STATES = {
+    TorState.DISABLED: "Not used",
+    TorState.STARTING: "Starting",
+    TorState.BOOTSTRAPPING: "Loading network information",
+    TorState.CONNECTING: "Building the first circuit",
+    TorState.CONNECTED: "Connected",
+    TorState.RECONNECTING: "Restarting",
+    TorState.DISCONNECTED: "Disconnected",
+    TorState.BLOCKED: "No progress",
+    TorState.ERROR: "Cannot start",
+    TorState.STOPPING: "Stopping",
+}
+ONION_STATES = {
+    OnionState.DISABLED: "Hosting disabled",
+    OnionState.WAITING_FOR_TOR: "Waiting for Tor",
+    OnionState.STARTING_SERVER: "Starting local server",
+    OnionState.CREATING: "Creating onion service",
+    OnionState.PUBLISHING: "Publishing onion service",
+    OnionState.PUBLISHED: "Service published",
+    OnionState.INTERRUPTED: "Hosting interrupted",
+    OnionState.FAILED: "Hosting failed",
+}
+NOTE_DIRECT = "Your network endpoint can observe your connecting IP address."
+NOTE_HOST = "Everybody who connects to this computer can see its IP address."
+NOTE_LOCAL = "Computers on your local network can see that Hermit is used here."
+NOTE_TOR = (
+    "The endpoint sees a connection from the Tor network instead of your IP address. Your "
+    "Internet provider can see that you use Tor. This does not hide who you are from the people "
+    "you write to."
+)
+
+# Messages about the connection
+BLOCKED_TITLE = "Connection blocked"
+BLOCKED_TEXT = (
+    "Tor is currently unavailable. Hermit has paused network activity to protect your privacy. "
+    "Your messages remain queued."
+)
+JOINING_TITLE = "Joining “{name}”"
+JOINING_TEXT = "Hermit is asking the host to let you in. The host has to be online for that."
+WAITING_TITLE = "Waiting for the host"
+WAITING_TEXT = (
+    "Your request has arrived. The host decides whether you can join, and Hermit asks again from "
+    "time to time while it is open."
+)
+JOINED = "The host has let you in. Welcome to “{name}”."
+REFUSED_TITLE = "You cannot use this network"
+USE_ANOTHER_INVITATION = "Use another invitation"
+REVIEW_REQUESTS = "Review"
+
+
+def pending_text(count: int) -> str:
+    if count == 1:
+        return "Somebody asks to join your network."
+    return f"{count} people ask to join your network."
+
+
 # Settings
 SECTION_PROFILE = "Profile"
 SECTION_NETWORK = "Network"
@@ -202,7 +376,10 @@ SECTION_PRIVACY = "Privacy"
 SECTION_APPEARANCE = "Appearance"
 SECTION_ABOUT = "About"
 DISPLAY_NAME = "Display name"
-DISPLAY_NAME_HINT = "Visible to everybody who receives your announcements."
+DISPLAY_NAME_HINT = (
+    "Visible to members of your groups and to hosts whose invitation you use. The network "
+    "settings decide whether it is part of your announcements."
+)
 IDENTITY_HASH = "Identity hash"
 IDENTITY_NOTE = (
     "The identity hash identifies your key pair. It is not an address and cannot receive "
@@ -244,6 +421,71 @@ NO_PRIVATE_NETWORK = (
     "You have no private network yet. Create one, or join the network of somebody you know."
 )
 RESTART_NOW = "Restart now"
+CONNECTION_TRANSPORT = "Connection transport"
+TRANSPORT_HINTS = {
+    Transport.DIRECT: "Connect directly to a Reticulum endpoint.",
+    Transport.TOR: "Route the connection of this network through Tor.",
+}
+NO_TOR_ON_LAN = (
+    "This network uses the local network interfaces. Tor only reaches addresses on the Internet, "
+    "so it cannot be used here."
+)
+NO_TOR_FOR_HOST = (
+    "The others connect to this computer directly. To be found through Tor without showing your "
+    "IP address, create a private onion network instead."
+)
+ONION_NEEDS_TOR = "An onion address can only be reached through Tor."
+LAN_NOT_WITH_TOR = (
+    "Switched off while Tor is used. Local discovery cannot use Tor, and it would show other "
+    "computers on this network that you use Hermit."
+)
+TOR_NODE_HINT = (
+    "Hermit reaches this node through Tor, and Tor looks up its name. Some nodes do not accept "
+    "connections from Tor. An onion address works too."
+)
+CONNECTING_TO_TOR_NETWORK = "Connecting to the Tor network"
+KILL_SWITCH = "Tor Kill Switch"
+KILL_SWITCH_ACTIVE = "ACTIVE"
+AFTER_RESTART = "AFTER THE RESTART"
+KILL_SWITCH_TEXT = (
+    "Prevents Hermit from switching to a direct connection if Tor becomes unavailable. It "
+    "protects this program, not other programs on this computer."
+)
+KILL_SWITCH_FACTS = (
+    ("Direct TCP", "Blocked"),
+    ("Local discovery", "Blocked"),
+    ("Destination DNS", "Through Tor"),
+    ("Automatic fallback", "Disabled"),
+)
+LEAVE_TOR_TITLE = "Connect without Tor?"
+LEAVE_TOR_TEXT = (
+    "After the restart Hermit connects directly. The endpoint then sees your IP address, your "
+    "Internet provider sees the endpoint, and the kill switch is off. Messages that wait in this "
+    "network are sent over the direct connection."
+)
+LEAVE_TOR = "Use direct connections"
+STATUS = "Status"
+HOSTING = "Hosting"
+VIRTUAL_PORT = "Virtual port"
+CONNECTED_CLIENTS = "Connected members"
+ONION_ADDRESS = "Onion address"
+ADDRESS_NOT_CREATED = "Created by Tor when hosting starts for the first time"
+ONION_NOTE = (
+    "The address stays the same after a restart. This computer must be on, and connected to Tor, "
+    "while members use the network."
+)
+STOP_HOSTING = "Stop hosting"
+START_HOSTING = "Start hosting"
+NEW_ONION_ADDRESS = "New address"
+NEW_ONION_TITLE = "Replace the onion address?"
+NEW_ONION_TEXT = (
+    "Hermit gives up the present address for ever and creates another one. All invitations and "
+    "saved connections with the old address stop working, so every member needs a new invitation. "
+    "The members and the messages stay."
+)
+NEW_ONION_CONFIRM = "Replace the address"
+CREATE_INVITATION = "Create invitation"
+MANAGE_ACCESS = "Invitations and members"
 LOCAL_ONLY_NOTE = (
     "Hermit uses no TCP connection here. This is not an isolated network: messages are "
     "encrypted, but anybody on the local network can take part, and another Reticulum node on it "
@@ -284,6 +526,39 @@ BLOCKED_USERS_HINT = (
 NOBODY_BLOCKED = "Nobody is blocked"
 UNKNOWN_SENDER = "Not in your contacts"
 UNBLOCK = "Unblock"
+DISCOVERY_SHOW = "Show discovered users"
+DISCOVERY_SHOW_HINT = (
+    "List users who announce their address in this network. Reticulum receives these "
+    "announcements anyway, because it needs them to find routes."
+)
+DISCOVERY_SAVE = "Save discovery history"
+DISCOVERY_SAVE_HINT = (
+    "Without it, the list only exists until Hermit is closed. Switching it off also deletes what "
+    "was saved before."
+)
+DISCOVERY_HIDE_BLOCKED = "Hide blocked users"
+DISCOVERY_KEEP = "Keep discovery history for"
+SESSION_ONLY = "Current session only"
+RETENTIONS = {
+    Retention.HOUR: "1 hour",
+    Retention.DAY: "24 hours",
+    Retention.WEEK: "7 days",
+    Retention.MONTH: "30 days",
+    Retention.FOREVER: "Until manually cleared",
+}
+DISCOVERY_LIMIT = "Maximum stored peers"
+CLEAR_DISCOVERY = "Clear discovery history"
+CLEAR_DISCOVERY_TITLE = "Clear the discovery history?"
+CLEAR_DISCOVERY_TEXT = (
+    "All discovered users of this network are removed from the list and from this device. "
+    "Contacts and messages stay. Users appear again when they announce themselves."
+)
+CLEAR = "Clear"
+CLEARED = "Cleared."
+DISCOVERY_INDEPENDENT = (
+    "These settings only change what you see and what is stored. They do not announce you, and "
+    "they do not hide you."
+)
 AUTO_ANNOUNCE_IS_ON = "Hermit announces your address automatically in this network."
 AUTO_ANNOUNCE_IS_OFF = "Hermit announces your address in this network only when you ask for it."
 OPEN_NETWORK_SETTINGS = "Open network settings"
@@ -310,6 +585,27 @@ LAN_NETWORK = "Private Local Network"
 LAN_NETWORK_HINT = "For members on the same Wi-Fi or Ethernet network."
 HOST_NETWORK = "Host Private TCP Network"
 HOST_NETWORK_HINT = "The others connect to this computer. It has to be on while they write."
+ONION_NETWORK = "Host Private Onion Network"
+ONION_NETWORK_HINT = (
+    "Host a private network through Tor. Works behind every router, and the members do not see "
+    "your IP address. This computer has to be on, and Tor has to work, while they write."
+)
+ONION_CREATE_NOTE = (
+    "Tor creates the onion address when the network is opened for the first time. No other "
+    "address of this computer is used, and no port has to be opened."
+)
+WHO_CAN_JOIN = "Who can join"
+ONLY_INVITED = "Only people whom I let in"
+ONLY_INVITED_HINT = (
+    "Everybody needs an invitation. You can limit it, revoke it, and remove single members later."
+)
+WITH_PASSWORD = "Everybody who knows the password"
+WITH_PASSWORD_HINT = (
+    "Simple, but single persons cannot be removed. You would have to change the password for all."
+)
+PASSWORD_IS_AUTOMATIC = (
+    "Hermit creates the password of the network and gives it to members after you have let them in."
+)
 JOIN_TCP_NETWORK = "Private TCP Network"
 JOIN_TCP_NETWORK_HINT = "Connect to the computer that hosts the network."
 LISTEN_ADDRESS = "Listen address"
@@ -327,6 +623,8 @@ YOUR_NAME_HERE = "Your name in this network"
 CREATE_NETWORK_CONFIRM = "Create network"
 SAVE_NETWORK = "Save network profile"
 CONNECT = "Connect"
+THROUGH_TOR = "Connect through Tor"
+THROUGH_TOR_HINT = "Always used for an onion address."
 JOIN_NOTE = (
     "Ask the owner of the network for these values. Hermit can only check the password after "
     "another member has been reached."
@@ -336,6 +634,9 @@ NETWORK_CREATED = "“{name}” is ready"
 NETWORK_CREATED_TEXT = (
     "Give these details to everybody who should join. Send the password in another way than the "
     "rest, and not through a public chat. Whoever has it can join and can pass it on."
+)
+NETWORK_CREATED_INVITE = (
+    "Open the network now. Then create an invitation for everybody who should join."
 )
 COPY_DETAILS = "Copy connection details"
 ADDRESS_OF_HOST = "(the address of the computer that hosts the network)"
@@ -349,7 +650,200 @@ ROLES = {
     ConnectionType.LAN: "Member on the local network",
     ConnectionType.TCP_HOST: "Host: other members connect to this computer",
     ConnectionType.TCP_CLIENT: "Client: connected to the host of the network",
+    ConnectionType.ONION_HOST: "Host: other members find this computer through Tor",
 }
+
+
+# Invitations to a network
+CREATE_INVITATION_TITLE = "Create Invitation"
+EXPIRATION = "Expiration"
+MAXIMUM_USES = "Maximum uses"
+UNLIMITED = "Unlimited"
+REQUIRE_APPROVAL = "Require host approval"
+REQUIRE_APPROVAL_HINT = (
+    "Hermit asks you before it lets somebody in. Recommended, because a link can be forwarded."
+)
+GENERATE_INVITATION = "Generate invitation"
+REACHABLE_ADDRESS = "Address of this computer for the others"
+REACHABLE_ADDRESS_HINT = (
+    "The hostname or IP address under which the others reach this computer, for example the "
+    "address of your VPN. Everybody with the invitation can read it."
+)
+REACHABLE_ADDRESS_MISSING = "Enter the address under which the others reach this computer."
+SHARED_INVITATION_TEXT = (
+    "This network lets in everybody who knows its password. The link contains the password, so it "
+    "does not expire and cannot be revoked. To take it back, change the password of the network."
+)
+INVITATION_TITLE = "Invitation to “{name}”"
+INVITATION_LINK = "Invitation link"
+COPY_INVITATION = "Copy invitation"
+INVITATION_WARNING = (
+    "This invitation grants access to your private network. Share it only with people you trust."
+)
+SHARED_INVITATION_WARNING = (
+    "This link contains the password of the network and works until you change the password. "
+    "Share it only with people you trust."
+)
+QR_CODE = "QR code of the invitation"
+SAVE_QR_CODE = "Save QR code"
+QR_FILE_NAME = "Hermit invitation.png"
+PNG_FILES = "PNG picture (*.png)"
+PICTURE_FILES = "Pictures (*.png *.jpg *.jpeg *.bmp *.webp)"
+QR_NOT_SAVED = "The picture could not be saved there."
+QR_FILE_UNREADABLE = "This file is not a picture that Hermit can read."
+QR_FILE_TOO_LARGE = "This picture is too large."
+NO_QR_IN_IMAGE = "There is no readable QR code in this picture."
+NO_QR_ON_SCREEN = (
+    "There is no readable QR code on the screen. Open the picture with the code beside this "
+    "window, large enough, and try again."
+)
+QR_IS_NO_INVITATION = "This QR code is not a Hermit invitation."
+SEVERAL_QR_CODES = "There are several different invitations. Show only one of them."
+REVOKE = "Revoke"
+REVOKE_INVITATION = "Revoke invitation"
+REVOKE_TITLE = "Revoke this invitation?"
+REVOKE_TEXT = (
+    "Nobody can use it any more, and open requests with it are declined. People who are already "
+    "members stay members. You can remove them separately."
+)
+
+# Joining a network
+PASTE_LINK_HINT = "hermit://join/..."
+PASTE_FROM_CLIPBOARD = "Paste from clipboard"
+IMPORT_QR_IMAGE = "Import QR image"
+SCAN_QR_CODE = "Scan QR code on the screen"
+SCAN_QR_HINT = (
+    "Hermit looks once at what your screens show now, and forgets the picture immediately. It "
+    "does not use a camera."
+)
+OR = "OR"
+ENTER_MANUALLY = "Enter network details manually"
+OWN_INVITATION = "This invitation belongs to a network that you host yourself."
+JOIN_TITLE = "Join network?"
+JOIN_CONFIRM = "Join network"
+HOST_FINGERPRINT = "Host fingerprint"
+INVITATION_EXPIRES = "Invitation expires"
+FINGERPRINT_NOTE = (
+    "The invitation was signed with the identity that has this LXMF address. Ask the host in "
+    "another way whether it is the address in the settings of the host."
+)
+YOUR_DISPLAY_NAME = "Your display name"
+HOST_SEES_NAME = "The host sees this name and your new address."
+KNOWN_NETWORK = (
+    "You already have the profile “{name}” for this network. Hermit uses it again, with the same "
+    "identity, contacts and messages."
+)
+KNOWN_NETWORK_MEMBER = (
+    "You are already a member of this network. The profile “{name}” gets the connection details "
+    "of this invitation, for example a new address of the host. Your identity, contacts and "
+    "messages stay."
+)
+JOIN_RESTARTS = "Hermit restarts to open the network. Nothing is connected before that."
+
+# Members of a hosted network
+ACCESS_TITLE = "Access to “{name}”"
+WANT_TO_JOIN = "Want to join"
+APPROVE = "Approve"
+DENY = "Deny"
+NO_MEMBERS = "Nobody has joined yet."
+ACTIVE_INVITATIONS = "Active invitations"
+NO_ACTIVE_INVITATIONS = "There is no invitation that can still be used."
+EXPIRED_INVITATIONS = "Expired invitations"
+REVOKED_INVITATIONS = "Revoked invitations"
+USED_INVITATIONS = "Used invitations"
+FORMER_MEMBERS = "Removed or declined people"
+FORMER_STATES = {
+    AccessState.REMOVED: "removed",
+    AccessState.DENIED: "declined",
+}
+HISTORY = "History"
+COPY = "Copy"
+QR = "QR"
+REMOVE_ACCESS_TITLE = "Remove {name} from this network?"
+REMOVE_ACCESS_TEXT = (
+    "Hermit closes the connection and does not let this identity in again, unless you give it "
+    "another invitation. Messages that were already received stay there. This does not block the "
+    "address in your conversations."
+)
+
+
+def lifetime_text(seconds: float | None) -> str:
+    if seconds is None:
+        return "Never"
+    hours = round(seconds / 3600)
+    return _count(hours, "hour") if hours <= 24 else _count(hours // 24, "day")
+
+
+def expires_in(expires_at: float | None, now: float) -> str:
+    if expires_at is None:
+        return "Never"
+    seconds = expires_at - now
+    if seconds <= 0:
+        return "Expired"
+    if seconds < 3600:
+        return "In " + _count(max(1, round(seconds / 60)), "minute")
+    if seconds < 48 * 3600:
+        return "In " + _count(round(seconds / 3600), "hour")
+    return "In " + _count(round(seconds / 86400), "day")
+
+
+def uses_text(invitation: HostedInvitation) -> str:
+    limit = "unlimited" if invitation.max_uses is None else invitation.max_uses
+    return f"Uses {invitation.uses}/{limit}"
+
+
+def invitation_facts(invitation: HostedInvitation, now: float) -> tuple[str, str]:
+    expires = expires_in(invitation.expires_at, now)
+    until = "Does not expire" if invitation.expires_at is None else f"Expires {expires.lower()}"
+    approval = "You approve every request" if invitation.needs_approval else "No approval needed"
+    return f"{until} · {uses_text(invitation)}", approval
+
+
+def invitation_summary(invitation: HostedInvitation, now: float) -> str:
+    return " · ".join(invitation_facts(invitation, now))
+
+
+def invitation_transport(invitation: Invitation) -> str:
+    if is_onion_name(invitation.host):
+        return TRANSPORT_ONION
+    if not invitation.host:
+        return LAN_NETWORK
+    return TRANSPORTS[invitation.transport]
+
+
+def hosted_kind(profile: NetworkProfile) -> str:
+    return {
+        ConnectionType.LAN: LAN_NETWORK,
+        ConnectionType.ONION_HOST: TRANSPORT_ONION,
+    }.get(profile.connection, JOIN_TCP_NETWORK)
+
+
+def created_text(when: str) -> str:
+    return f"Created {when}"
+
+
+def asked_text(when: str) -> str:
+    return f"Asked {when}. The name was chosen by this person."
+
+
+def last_connected(when: str | None) -> str:
+    return f"Last connected {when}" if when else "Has not connected since the approval"
+
+
+def role_text(profile: NetworkProfile) -> str:
+    if profile.state is ProfileState.JOINING:
+        return JOINING_ROLE
+    return ROLES[profile.connection] if profile.connection else ""
+
+
+JOINING_ROLE = "Waiting until the host lets you in"
+REJOIN_WITH_INVITATION = "You have left this network. Ask the host for a new invitation to return."
+ROTATE_PASSWORD_TEXT = (
+    "Hermit creates another password for this network and gives it to every member at the next "
+    "connection. All connections are closed for a moment. People whom you have removed do not get "
+    "the new password."
+)
+PASSWORD_CHANGED = "The password was changed. Members get it when they connect."
 CHANGE_PASSWORD = "Change password"
 CHANGE_PASSWORD_TITLE = "Change Network Password"
 CHANGE_PASSWORD_TEXT = (
@@ -390,7 +884,7 @@ PROFILE_DIRECTORY = "Profile directory"
 
 LAN_ENABLE = "Enable local network discovery"
 LAN_HINT = "Finds other Reticulum nodes on the same Wi-Fi or Ethernet network."
-TCP_ENABLE = "Enable TCP connection"
+TCP_ENABLE = "Connect to a public node"
 TCP_HINT = "Connects to a Reticulum endpoint that you trust, for example over the Internet."
 TCP_HOST = "Hostname or IP address"
 TCP_PORT = "Port"
@@ -399,8 +893,13 @@ PUBLIC_NODES_NOTE = (
     "Public nodes are operated by third parties and may observe your IP address and connection "
     "metadata."
 )
+PUBLIC_NODES_TOR_NOTE = (
+    "Public nodes are operated by third parties. Through Tor they do not see your IP address, but "
+    "still when you are connected and how much data you exchange."
+)
 TEST_CONNECTION = "Test connection"
 TESTING_CONNECTION = "Testing connection..."
+TESTING_THROUGH_TOR = "Testing connection through Tor. This can take a minute."
 ENDPOINT_RESULTS = {
     EndpointResult.REACHABLE: "TCP endpoint reachable",
     EndpointResult.TIMED_OUT: "Connection timed out",
@@ -413,18 +912,26 @@ APPLY = "Apply settings"
 RESTART_NOTICE = "Restart Hermit to use the changed network settings."
 ANNOUNCEMENTS = "Announcements"
 AUTO_ANNOUNCE = "Automatic announcements"
-AUTO_ANNOUNCE_HINT = (
-    "Automatically publish your messaging address to the active network. Disabling this option "
-    "stops Hermit's automatic announcements. Previously shared addresses may remain known to "
-    "other users."
+AUTO_ANNOUNCE_HINT = "Automatically publish your messaging address to the active network."
+ANNOUNCE_NAME = "Include display name"
+ANNOUNCE_NAME_HINT = (
+    "Include your display name in LXMF announcements. Everybody in this network can then read "
+    "it. Without it, others only see your address."
 )
 ANNOUNCE_ONCE_HINT = (
     "The public network forgets the way to you when Hermit is closed. Without automatic "
     "announcements, announce your address after every start if others should be able to write "
-    "first. An announcement also contains your display name."
+    "first."
+)
+ANNOUNCE_PRIVACY = (
+    "Announcements share your messaging address with the active network. Disabling automatic "
+    "announcements does not remove previously published information, and Reticulum still answers "
+    "when somebody who knows your address asks for the route to it."
 )
 ANNOUNCE_NOW = "Announce now"
 ANNOUNCEMENT_SENT = "Announcement sent"
+ANNOUNCE_NOBODY = "Nobody is connected who could receive an announcement."
+ANNOUNCE_NEEDS_TOR = "You can announce your address when Tor is connected."
 LAST_ANNOUNCEMENT = "Last announcement: {time}"
 NEVER = "Never"
 NOT_ANNOUNCED_TEXT = (
@@ -472,28 +979,65 @@ UNEXPECTED_ERROR = "Something unexpected went wrong. Details are in the log file
 
 _HEADLINES = {
     NetworkState.INITIALIZING: "Starting network",
+    NetworkState.TOR_CONNECTING: "Connecting to Tor",
+    NetworkState.BLOCKED: "Connection blocked",
+    NetworkState.JOINING: "Joining network",
+    NetworkState.JOIN_REFUSED: "Access refused",
     NetworkState.LOCAL_ACTIVE: "Local network active",
-    NetworkState.TCP_CONNECTING: "TCP connecting",
-    NetworkState.TCP_CONNECTED: "TCP connected",
-    NetworkState.TCP_DISCONNECTED: "TCP disconnected",
+    NetworkState.TCP_CONNECTING: "Connecting",
+    NetworkState.TCP_CONNECTED: "Public TCP connected",
+    NetworkState.TCP_DISCONNECTED: "Disconnected",
     NetworkState.HOSTING: "Hosting, nobody connected yet",
-    NetworkState.PRIVATE_VERIFIED: "Private network connected",
     NetworkState.PRIVATE_NOT_VERIFIED: "Private network not verified",
-    NetworkState.UNAVAILABLE: "Network unavailable",
+    NetworkState.UNAVAILABLE: "Disconnected",
     NetworkState.ERROR: "Network error",
 }
+_ONION_HEADLINES = {
+    OnionState.WAITING_FOR_TOR: "Waiting for Tor",
+    OnionState.STARTING_SERVER: "Starting local server",
+    OnionState.CREATING: "Creating onion service",
+    OnionState.PUBLISHING: "Publishing onion service",
+    OnionState.PUBLISHED: "Private Onion Network",
+    OnionState.INTERRUPTED: "Hosting interrupted",
+    OnionState.FAILED: "Hosting failed",
+}
 PREPARING_ADDRESS = "Preparing your address. This happens once."
+TOR_CONNECTED = "Tor connected"
+RETICULUM_CONNECTING = "Connecting to Reticulum…"
 
 
 def network_headline(status: NetworkStatus) -> str:
-    headline = status.headline
-    if status.mode is NetworkMode.PRIVATE and headline is NetworkState.TCP_CONNECTED:
-        return "TCP connected, checking network"
-    if headline is NetworkState.PRIVATE_NOT_VERIFIED and status.tcp.state is TcpState.CONNECTED:
-        return "TCP connected — private network not verified"
-    if headline is NetworkState.HOSTING and status.host.clients:
-        return "Hosting, no verified member"
+    headline, is_private = status.headline, status.mode is NetworkMode.PRIVATE
+    match headline:
+        case NetworkState.TOR_CONNECTING if status.tor.state in (
+            TorState.DISABLED,
+            TorState.STARTING,
+        ):
+            return "Starting Tor"
+        case NetworkState.JOINING if status.joining.state is JoinState.WAITING_FOR_APPROVAL:
+            return "Waiting for approval"
+        case NetworkState.PRIVATE_VERIFIED:
+            return private_kind(status)
+        case NetworkState.TCP_CONNECTED if is_private:
+            return "Connected, checking network"
+        case NetworkState.TCP_CONNECTED | NetworkState.TCP_CONNECTING if status.uses_tor:
+            return TOR_CONNECTED
+        case NetworkState.PRIVATE_NOT_VERIFIED if status.tcp.state is TcpState.CONNECTED:
+            return "Connected — private network not verified"
+        case NetworkState.HOSTING if status.onion.state is not OnionState.DISABLED:
+            return _ONION_HEADLINES[status.onion.state]
+        case NetworkState.HOSTING if status.host.clients:
+            return "Hosting, no verified member"
     return _HEADLINES[headline]
+
+
+def private_kind(status: NetworkStatus) -> str:
+    """What kind of private network this is, by the connection that it uses."""
+    if status.lan.enabled:
+        return LAN_NETWORK
+    if status.onion.address or is_onion_name((status.tcp.endpoint or "").rpartition(":")[0]):
+        return "Private Onion Network"
+    return "Private network over Tor" if status.uses_tor else JOIN_TCP_NETWORK
 
 
 def network_detail(status: NetworkStatus) -> str:
@@ -503,10 +1047,26 @@ def network_detail(status: NetworkStatus) -> str:
         return "Contacts and history are available"
     if status.error:
         return status.error
+    match headline:
+        case NetworkState.TOR_CONNECTING:
+            return tor_progress(status.tor)
+        case NetworkState.BLOCKED:
+            return status.tor.problem or "Tor is not available"
+        case NetworkState.JOIN_REFUSED:
+            return refusal_text(status)
+        case NetworkState.JOINING:
+            return status.joining.problem or "Waiting for the answer of the host"
     if status.has_interface and not status.address_ready:
         return PREPARING_ADDRESS
     if status.mode is NetworkMode.PRIVATE:
         return _private_detail(status)
+    if status.uses_tor:
+        match headline:
+            case NetworkState.TCP_CONNECTED:
+                return f"Reticulum connected · {short_endpoint(status.tcp.endpoint)}"
+            case NetworkState.TCP_CONNECTING:
+                return status.tcp.last_error or RETICULUM_CONNECTING
+        return status.tcp.last_error or RETICULUM_CONNECTING
     parts = []
     if headline is NetworkState.TCP_CONNECTED and status.tcp.endpoint:
         parts.append(status.tcp.endpoint)
@@ -526,6 +1086,33 @@ def network_detail(status: NetworkStatus) -> str:
     return " · ".join(parts)
 
 
+def tor_progress(tor: TorStatus) -> str:
+    return f"{tor.progress}% · {tor.step}" if tor.step else f"{tor.progress}%"
+
+
+def onion_text(onion: OnionStatus) -> str:
+    """Published means that Tor has confirmed it. Reachable means that a connection was tried."""
+    text = ONION_STATES[onion.state]
+    if onion.state is OnionState.PUBLISHED:
+        text += ", reachable" if onion.is_reachable else ", not checked yet"
+    return text
+
+
+def refusal_text(status: NetworkStatus) -> str:
+    refusal = Admission.REMOVED if status.is_removed else status.joining.refusal
+    return REFUSALS.get(refusal, REFUSALS[Admission.UNKNOWN])
+
+
+def short_endpoint(endpoint: str | None) -> str:
+    """An onion address is too long for one line, and nobody recognises its middle."""
+    host, _, port = (endpoint or "").rpartition(":")
+    return f"{short_onion(host)}:{port}" if is_onion_name(host) else endpoint or ""
+
+
+def short_onion(address: str) -> str:
+    return f"{address[:8]}…{address[-11:]}"
+
+
 def _private_detail(status: NetworkStatus) -> str:
     """Never says more about the password than what another member has proven."""
     host, tcp, lan = status.host, status.tcp, status.lan
@@ -534,15 +1121,21 @@ def _private_detail(status: NetworkStatus) -> str:
             return host.problem or "Starting to listen"
         if host.members:
             return f"{members(host.members)} connected"
+        if status.onion.problem:
+            return status.onion.problem
+        if status.onion.state is OnionState.PUBLISHED:
+            return "Service published, nobody connected yet"
+        if status.onion.state is not OnionState.DISABLED:
+            return "Members cannot connect yet"
         if host.rejected:
             return "Somebody connected with a wrong identifier or password"
         return f"Listening on {host.endpoint}"
     if status.membership is Membership.NOT_VERIFIED:
         return "No answer. The identifier or the password may be wrong"
     if tcp.state is TcpState.CONNECTED:
-        return tcp.endpoint or ""
+        return short_endpoint(tcp.endpoint)
     if tcp.state is not TcpState.DISABLED:
-        return tcp.last_error or tcp.endpoint or ""
+        return tcp.last_error or short_endpoint(tcp.endpoint)
     if lan.active:
         return lan_peers(lan.peers)
     if lan.enabled:
@@ -578,7 +1171,7 @@ def connection_details(profile: NetworkProfile) -> str:
     if profile.endpoint:
         is_specific = profile.host not in ("0.0.0.0", "::")
         lines += [
-            f"Connection type: {JOIN_TCP_NETWORK}",
+            f"Connection type: {JOIN_TCP_NETWORK}" + (" through Tor" if profile.is_onion else ""),
             f"Hostname or IP address: {profile.host if is_specific else ADDRESS_OF_HOST}",
             f"Port: {profile.port}",
         ]
@@ -620,6 +1213,39 @@ def lan_peers(count: int) -> str:
     if count == 0:
         return "No other nodes found yet"
     return "1 node nearby" if count == 1 else f"{count} nodes nearby"
+
+
+def announce_again(seconds: int) -> str:
+    return f"You can announce again in {_count(seconds, 'second')}."
+
+
+def peer_count(shown: int, total: int) -> str:
+    if shown != total:
+        return f"{shown} of {total} peers"
+    return "1 peer" if total == 1 else f"{total} peers"
+
+
+def hops_text(hops: int | None) -> str:
+    if hops is None:
+        return UNKNOWN
+    return "1 hop" if hops == 1 else f"{hops} hops"
+
+
+def time_ago(seconds: float, day: str) -> str:
+    """How long ago something was. ``day`` is used for everything before today."""
+    if seconds < 1:
+        return "just now"
+    if seconds < 60:
+        return _count(int(seconds), "second") + " ago"
+    if seconds < 3600:
+        return _count(int(seconds // 60), "minute") + " ago"
+    if day == TODAY or seconds < 12 * 3600:
+        return _count(int(seconds // 3600), "hour") + " ago"
+    return day.lower() if day == YESTERDAY else day
+
+
+def _count(number: int, word: str) -> str:
+    return f"{number} {word}" if number == 1 else f"{number} {word}s"
 
 
 def route_text(identity_known: bool, hops: int | None) -> str:

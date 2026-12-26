@@ -17,8 +17,14 @@ from hermit.models.network import (
     TcpState,
     TcpStatus,
 )
-from hermit.models.network_profile import ConnectionType, NetworkMode, ProfileState
+from hermit.models.network_profile import (
+    AccessMode,
+    ConnectionType,
+    NetworkMode,
+    ProfileState,
+)
 from hermit.ui import strings
+from hermit.ui.access_dialogs import ImportInvitationDialog
 from hermit.ui.dialogs import ConfirmDialog
 from hermit.ui.network_dialogs import (
     CreateNetworkDialog,
@@ -239,6 +245,7 @@ def test_create_hosted_network(start, monkeypatch):
     form = visible(window, CreateNetworkDialog)
     form.name_input.setText("Family")
     form.connection.select(ConnectionType.TCP_HOST)
+    form.access.select(AccessMode.PASSWORD)
     assert form.hosting.isVisible() and not form.hosting.enabled.isChecked()
     assert form.hosting.address == "10.1.2.3"  # Never all adapters without a decision.
     click(form.passwords.generate)
@@ -261,6 +268,7 @@ def test_create_hosted_network(start, monkeypatch):
 def test_join_a_network(start):
     window, app, page = start()
     click(page.join_button)
+    click(visible(window, ImportInvitationDialog).manual_button)
     form = visible(window, JoinNetworkDialog)
     form.name_input.setText("Friends")
     form.id_input.setText("friends-network")
@@ -276,6 +284,7 @@ def test_join_a_network(start):
     assert app.profiles.selected.is_original and window.restarts == []
 
     click(page.join_button)
+    click(visible(window, ImportInvitationDialog).manual_button)
     form = visible(window, JoinNetworkDialog)
     form.connection.select(ConnectionType.LAN)
     assert not form.endpoint.isVisible()
@@ -409,15 +418,15 @@ TCP = TcpStatus(TcpState.CONNECTED, "10.0.0.1:4242")
 @pytest.mark.parametrize(
     ("status", "headline", "detail"),
     [
-        (private_status(tcp=TCP), "TCP connected, checking network", "10.0.0.1:4242"),
+        (private_status(tcp=TCP), "Connected, checking network", "10.0.0.1:4242"),
         (
             private_status(tcp=TCP, membership=Membership.NOT_VERIFIED),
-            "TCP connected — private network not verified",
+            "Connected — private network not verified",
             "may be wrong",
         ),
         (
             private_status(tcp=TCP, membership=Membership.VERIFIED),
-            "Private network connected",
+            "Private TCP Network",
             "10.0.0.1:4242",
         ),
         (
@@ -434,15 +443,15 @@ TCP = TcpStatus(TcpState.CONNECTED, "10.0.0.1:4242")
             private_status(
                 host=HostStatus(True, True, "10.0.0.1:1", 2, 1), membership=Membership.VERIFIED
             ),
-            "Private network connected",
+            "Private TCP Network",
             "1 member connected",
         ),
         (
             private_status(host=HostStatus(True, problem="Port 1 is already used.")),
-            "Network unavailable",
+            "Disconnected",
             "Port 1 is already used.",
         ),
-        (private_status(), "Network unavailable", "Hosting is switched off"),
+        (private_status(), "Disconnected", "Hosting is switched off"),
     ],
 )
 def test_private_status_never_claims_more_than_is_proven(status, headline, detail):

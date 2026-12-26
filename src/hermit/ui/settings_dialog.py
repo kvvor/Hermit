@@ -62,12 +62,29 @@ class SettingsDialog(QDialog):
         self.sections.setAccessibleName(strings.SETTINGS)
         for text, icon in _SECTIONS:
             self.sections.addItem(QListWidgetItem(icons.icon(icon), text))
+        # From the outside to the inside: moving a finished page into another widget costs time,
+        # because Qt applies the style sheet to everything in it again.
+        surface = GrainSurface(appearance, COLORS.sidebar)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(surface)
+        columns = QHBoxLayout(surface)
+        columns.setContentsMargins(0, 0, 0, 0)
+        columns.setSpacing(0)
+        navigation = QWidget()
+        navigation.setFixedWidth(192)
+        side = QVBoxLayout(navigation)
+        side.setContentsMargins(12, 16, 12, 16)
+        side.addWidget(self.sections)
+        columns.addWidget(navigation)
+        self.pages = QStackedWidget()
+        columns.addWidget(self.pages, 1)
+
         self.network = NetworkPage(app)
         self.network.restart_requested.connect(self.restart_requested)
         self.privacy = PrivacyPage(app)
         self.privacy.network_settings_requested.connect(lambda: self.show_page(NETWORK))
         self.network.auto_announce_checkbox.toggled.connect(self.privacy.refresh)
-        self.pages = QStackedWidget()
         for page in (
             self._profile_page(),
             self.network,
@@ -75,25 +92,12 @@ class SettingsDialog(QDialog):
             self._appearance_page(),
             self._about_page(),
         ):
-            self.pages.addWidget(scrollable(page))
+            area = scrollable()
+            self.pages.addWidget(area)
+            area.setWidget(page)
         # The selection and not the current row: screen readers only change the selection.
         self.sections.itemSelectionChanged.connect(self._show_selected_page)
         self.sections.setCurrentRow(PROFILE)
-
-        navigation = QWidget()
-        navigation.setFixedWidth(192)
-        side = QVBoxLayout(navigation)
-        side.setContentsMargins(12, 16, 12, 16)
-        side.addWidget(self.sections)
-        surface = GrainSurface(appearance, COLORS.sidebar)
-        columns = QHBoxLayout(surface)
-        columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(0)
-        columns.addWidget(navigation)
-        columns.addWidget(self.pages, 1)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(surface)
 
     def set_status(self, status: NetworkStatus) -> None:
         self.network.set_status(status)

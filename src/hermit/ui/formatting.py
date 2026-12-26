@@ -33,6 +33,10 @@ def date_and_time(timestamp: float) -> str:
     return f"{day(timestamp)}, {clock(timestamp)}"
 
 
+def time_ago(timestamp: float, now: float) -> str:
+    return strings.time_ago(max(0.0, now - timestamp), day(timestamp))
+
+
 def same_day(first: float, second: float) -> bool:
     return datetime.fromtimestamp(first).date() == datetime.fromtimestamp(second).date()
 

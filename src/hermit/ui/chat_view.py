@@ -34,6 +34,8 @@ class ChatView(ConversationView):
         super().__init__(messaging, receipts)
         self._contacts = contacts
         self._contact: Contact | None = None
+        #: Somebody without a contact or messages to whom the user wants to write.
+        self._new_address: str | None = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -112,6 +114,15 @@ class ChatView(ConversationView):
 
     # --- Called by the main window ------------------------------------------------------------
 
+    def open_new(self, address: str) -> None:
+        """Open a conversation, even if there was none. Nothing is saved before it is used."""
+        self._new_address = address
+        super().open(address)
+
+    def open(self, address: str) -> None:
+        self._new_address = None
+        super().open(address)
+
     def refresh(self) -> None:
         address = self._address
         if address is None:
@@ -119,9 +130,8 @@ class ChatView(ConversationView):
         previous = self._contact
         self._contact = self._contacts.get(address)
         state = self._contact.state if self._contact else None
-        if self._contacts.is_blocked(address) or (
-            self._contact is None and not self._messaging.history(address, 1)
-        ):
+        is_new = self._contact is None and not self._messaging.history(address, 1)
+        if self._contacts.is_blocked(address) or (is_new and address != self._new_address):
             self._close()
             return
         name = self._contact.display_name if self._contact else short_address(address)
@@ -136,10 +146,12 @@ class ChatView(ConversationView):
         self.delete_button.setAccessibleName(action)
         set_tooltip(self.delete_button, action)
         self.edit_button.setVisible(accepted)
-        self.composer.setVisible(accepted)
+        self.delete_button.setVisible(not is_new)
+        self.composer.setVisible(accepted or is_new)
         self.banner.setVisible(not accepted)
         is_request = state is ContactState.REQUEST
-        self.banner_text.setText(strings.REQUEST_INTRO if is_request else strings.NOT_A_CONTACT)
+        note = strings.NEW_CONVERSATION_NOTE if is_new else strings.NOT_A_CONTACT
+        self.banner_text.setText(strings.REQUEST_INTRO if is_request else note)
         self.accept_button.setText(strings.ACCEPT if is_request else strings.ADD_TO_CONTACTS)
         self.ignore_button.setVisible(is_request)
         self.refresh_route()
@@ -152,7 +164,8 @@ class ChatView(ConversationView):
         self.history.set_receipts_unavailable(self._receipts.are_unavailable(self._address))
         route = self._messaging.route_info(self._address)
         self.route_label.setText(strings.route_text(route.identity_known, route.hops))
-        claim = route.claimed_name if not self.composer.isVisibleTo(self) else None
+        is_accepted = self._contact is not None and self._contact.state is ContactState.ACCEPTED
+        claim = None if is_accepted else route.claimed_name
         self.banner_claim.setText(strings.REQUEST_CLAIM.format(name=claim) if claim else "")
         self.banner_claim.setVisible(bool(claim))
 
@@ -172,7 +185,10 @@ class ChatView(ConversationView):
     # --- User actions ---------------------------------------------------------------------------
 
     def _submit(self, address: str, text: str) -> None:
-        self._messaging.send(address, text)
+        if self._contact is None and address == self._new_address:
+            self._messaging.send_first(address, text)
+        else:
+            self._messaging.send(address, text)
 
     def _counts_as_seen(self) -> bool:
         """The messages of a request do not."""
@@ -260,3 +276,4 @@ class ChatView(ConversationView):
     def _forget(self) -> None:
         super()._forget()
         self._contact = None
+        self._new_address = None

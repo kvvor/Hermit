@@ -21,9 +21,12 @@ from hermit.application import HermitApplication
 from hermit.core.credentials import generate_network_id, generate_password
 from hermit.core.errors import HermitError, ValidationError
 from hermit.models.network_profile import (
+    AccessMode,
     ConnectionType,
     NetworkProfile,
     ProfileState,
+    Transport,
+    is_onion_name,
 )
 from hermit.ui import icons, strings
 from hermit.ui.components.forms import (
@@ -140,32 +143,65 @@ class CreateNetworkDialog(FormDialog):
             [
                 (ConnectionType.LAN, strings.LAN_NETWORK, strings.LAN_NETWORK_HINT),
                 (ConnectionType.TCP_HOST, strings.HOST_NETWORK, strings.HOST_NETWORK_HINT),
+                (ConnectionType.ONION_HOST, strings.ONION_NETWORK, strings.ONION_NETWORK_HINT),
             ]
         )
         self.connection.select(ConnectionType.LAN)
-        self.connection.group.buttonToggled.connect(self._on_connection_changed)
+        self.connection.group.buttonToggled.connect(self._on_choice_changed)
         self.hosting = HostingFields(app)
+        self.onion_note = label(strings.ONION_CREATE_NOTE, "small", wrap=True)
+        self.access = ChoiceGroup(
+            [
+                (AccessMode.MEMBERS, strings.ONLY_INVITED, strings.ONLY_INVITED_HINT),
+                (AccessMode.PASSWORD, strings.WITH_PASSWORD, strings.WITH_PASSWORD_HINT),
+            ]
+        )
+        self.access.select(AccessMode.MEMBERS)
+        self.access.group.buttonToggled.connect(self._on_choice_changed)
+        self.access_section = Section()
+        self.access_section.body.addWidget(label(strings.WHO_CAN_JOIN, "field"))
+        self.access_section.body.addWidget(self.access)
+        self.password_note = label(strings.PASSWORD_IS_AUTOMATIC, "small", wrap=True)
         self.user_name = QLineEdit(app.profile.display_name)
         self.user_name.setMaxLength(MAX_NAME_LENGTH)
 
         self.form.addLayout(field(strings.NETWORK_NAME, self.name_input))
         self.form.addLayout(field(strings.NETWORK_ID, self.id_input, self.new_id_button))
         self.form.addWidget(label(strings.NETWORK_ID_HINT, "small", wrap=True))
-        self.form.addWidget(self.passwords)
         self.form.addWidget(label(strings.CONNECTION_TYPE, "field"))
         self.form.addWidget(self.connection)
         self.form.addWidget(self.hosting)
+        self.form.addWidget(self.onion_note)
+        self.form.addWidget(self.access_section)
+        self.form.addWidget(self.passwords)
+        self.form.addWidget(self.password_note)
         self.form.addLayout(field(strings.YOUR_NAME_HERE, self.user_name))
         self.form.addWidget(label(strings.PRIVATE_IDENTITY_NOTE, "small", wrap=True))
-        self.hosting.hide()
 
         button = push_button(strings.CREATE_NETWORK_CONFIRM, "primary")
         button.clicked.connect(self._create)
         self.add_buttons(button)
+        self._show_fields()
         self.name_input.setFocus()
 
-    def _on_connection_changed(self) -> None:
-        self.hosting.setVisible(self.connection.value is ConnectionType.TCP_HOST)
+    @property
+    def _access(self) -> AccessMode:
+        """Without a host there is nobody who could check invitations."""
+        value = self.access.value
+        assert isinstance(value, AccessMode)
+        return value if self.connection.value is not ConnectionType.LAN else AccessMode.PASSWORD
+
+    def _show_fields(self) -> None:
+        connection = self.connection.value
+        needs_password = self._access is AccessMode.PASSWORD
+        self.hosting.setVisible(connection is ConnectionType.TCP_HOST)
+        self.onion_note.setVisible(connection is ConnectionType.ONION_HOST)
+        self.access_section.setVisible(connection is not ConnectionType.LAN)
+        self.passwords.setVisible(needs_password)
+        self.password_note.setVisible(not needs_password)
+
+    def _on_choice_changed(self) -> None:
+        self._show_fields()
         self.fit()
 
     def _create(self) -> None:
@@ -175,15 +211,21 @@ class CreateNetworkDialog(FormDialog):
         connection = self.connection.value
         assert isinstance(connection, ConnectionType)
         is_host = connection is ConnectionType.TCP_HOST
+        is_onion = connection is ConnectionType.ONION_HOST
+        access = self._access
         profile = self._app.profiles.create_private(
             name=self.name_input.text(),
             network_id=self.id_input.text(),
-            password=self.passwords.value,
+            password=(
+                generate_password() if access is AccessMode.MEMBERS else self.passwords.value
+            ),
+            access=access,
             connection=connection,
             user_name=self.user_name.text(),
             host=self.hosting.address if is_host else "",
             port=self.hosting.port_input.text() if is_host else 0,
-            hosting_enabled=self.hosting.enabled.isChecked(),
+            # An onion service opens no port to a network, so choosing it is enough.
+            hosting_enabled=is_onion or self.hosting.enabled.isChecked(),
         )
         self.created.emit(profile)
         self.accept()
@@ -264,10 +306,14 @@ class JoinNetworkDialog(FormDialog):
         self.user_name = QLineEdit(app.profile.display_name)
         self.user_name.setMaxLength(MAX_NAME_LENGTH)
 
+        self.through_tor = QCheckBox(strings.THROUGH_TOR)
+        self.host_input.textChanged.connect(self._on_host_edited)
         self.endpoint = Section()
         self.endpoint.body.addLayout(
             endpoint_row((strings.TCP_HOST, self.host_input), (strings.TCP_PORT, self.port_input))
         )
+        self.endpoint.body.addWidget(self.through_tor)
+        self.endpoint.body.addWidget(label(strings.THROUGH_TOR_HINT, "small", wrap=True))
         self.form.addWidget(label(strings.JOIN_NOTE, "small", wrap=True))
         self.form.addLayout(field(strings.NETWORK_NAME, self.name_input))
         self.form.addLayout(field(strings.NETWORK_ID, self.id_input))
@@ -289,6 +335,12 @@ class JoinNetworkDialog(FormDialog):
         self.endpoint.setVisible(self.connection.value is ConnectionType.TCP_CLIENT)
         self.fit()
 
+    def _on_host_edited(self, text: str) -> None:
+        is_onion = is_onion_name(text)
+        if is_onion or not self.through_tor.isEnabled():
+            self.through_tor.setChecked(is_onion)
+        self.through_tor.setEnabled(not is_onion)
+
     def _submit(self, *, connect: bool) -> None:
         connection = self.connection.value
         assert isinstance(connection, ConnectionType)
@@ -303,6 +355,9 @@ class JoinNetworkDialog(FormDialog):
                 user_name=self.user_name.text(),
                 host=self.host_input.text() if is_tcp else "",
                 port=self.port_input.text() if is_tcp else 0,
+                transport=(
+                    Transport.TOR if is_tcp and self.through_tor.isChecked() else Transport.DIRECT
+                ),
             )
             self.saved.emit(profile, connect)
             self.accept()
@@ -319,11 +374,14 @@ class NetworkCreatedDialog(BaseDialog):
         self, parent: QWidget | None, app: HermitApplication, profile: NetworkProfile
     ) -> None:
         super().__init__(parent, strings.NETWORK_CREATED.format(name=profile.display_name), 460)
-        self.body.addWidget(label(strings.NETWORK_CREATED_TEXT, "secondary", wrap=True))
+        needs_invitation = profile.access is AccessMode.MEMBERS
+        text = strings.NETWORK_CREATED_INVITE if needs_invitation else strings.NETWORK_CREATED_TEXT
+        self.body.addWidget(label(text, "secondary", wrap=True))
         self.body.addSpacing(8)
         self.details = label(strings.connection_details(profile), "details", selectable=True)
         self.details.setWordWrap(True)
         self.body.addWidget(self.details)
+        self.details.setVisible(not needs_invitation)
         self.copy_details = CopyButton(
             strings.COPY_DETAILS, lambda: strings.connection_details(profile)
         )
@@ -332,6 +390,8 @@ class NetworkCreatedDialog(BaseDialog):
         )
         self.body.addSpacing(4)
         self.body.addLayout(row(self.copy_details, self.copy_password))
+        for button in (self.copy_details, self.copy_password):
+            button.setVisible(not needs_invitation)
         button = push_button(strings.SWITCH_NETWORK, "primary")
         button.clicked.connect(self._open)
         self.add_buttons(button)
@@ -513,8 +573,10 @@ class ManageProfilesDialog(BaseDialog):
         private = profile is not None and profile.is_private
         self.open_button.setEnabled(profile is not None and not is_open)
         self.rename_button.setEnabled(profile is not None)
-        self.password_button.setEnabled(private)
+        is_managed = profile is not None and profile.access is AccessMode.MEMBERS
         changes = profile is not None and profile.is_owner and not has_left
+        # Members of a managed network never see its password. The host hands it out.
+        self.password_button.setEnabled(private and (changes or not is_managed))
         self.password_button.setText(strings.CHANGE_PASSWORD if changes else strings.ENTER_PASSWORD)
         self.leave_button.setEnabled(private and not has_left)
         self.delete_button.setEnabled(profile is not None and not profile.is_original)
@@ -529,7 +591,11 @@ class ManageProfilesDialog(BaseDialog):
         self._show(lambda profile: RenameProfileDialog(self, self._app, profile))
 
     def _change_password(self) -> None:
-        self._show(lambda profile: PasswordDialog(self, self._app, profile))
+        profile = self.selected
+        if profile is not None and profile.is_owner and profile.access is AccessMode.MEMBERS:
+            ask_to_rotate_password(self, self._app, profile, self._on_changed)
+        else:
+            self._show(lambda profile: PasswordDialog(self, self._app, profile))
 
     def _show(self, create: Callable[[NetworkProfile], QDialog]) -> None:
         profile = self.selected
@@ -572,6 +638,32 @@ def ask_to_leave(
             done()
 
     dialog.confirmed.connect(leave)
+    dialog.open()
+
+
+def ask_to_rotate_password(
+    parent: QWidget, app: HermitApplication, profile: NetworkProfile, done: Callable[[], None]
+) -> None:
+    """Replace the password of a network that hands it out to its members by itself."""
+    dialog = ConfirmDialog(
+        parent,
+        strings.CHANGE_PASSWORD_TITLE,
+        strings.ROTATE_PASSWORD_TEXT,
+        strings.CHANGE_PASSWORD,
+        dangerous=False,
+    )
+
+    def change() -> None:
+        if profile.id == app.network_profile.id:
+            app.change_network_password()
+        else:
+            app.profiles.set_password(profile.id, generate_password())
+
+    def confirmed(_: bool) -> None:
+        if _attempt(parent, change):
+            done()
+
+    dialog.confirmed.connect(confirmed)
     dialog.open()
 
 

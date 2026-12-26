@@ -1,8 +1,9 @@
 """The network page of the settings: which network is used, and how it is connected."""
 
 import contextlib
+from collections.abc import Callable
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QHideEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -15,16 +16,26 @@ from PySide6.QtWidgets import (
 
 from hermit.application import HermitApplication
 from hermit.config.public_nodes import load_public_nodes
-from hermit.core.endpoint_check import EndpointCheck, EndpointResult
+from hermit.core.endpoint_check import TIMEOUT_SECONDS, EndpointCheck, EndpointResult
 from hermit.core.errors import HermitError
+from hermit.core.network_policy import check_endpoint
 from hermit.models.network import NetworkStatus
 from hermit.models.network_profile import (
+    AccessMode,
     ConnectionType,
     NetworkMode,
     NetworkProfile,
     ProfileState,
+    Transport,
 )
 from hermit.ui import icons, strings
+from hermit.ui.access_dialogs import (
+    AccessDialog,
+    CreateInvitationDialog,
+    ImportInvitationDialog,
+    SharedInvitationDialog,
+)
+from hermit.ui.components.announce import AnnounceControl
 from hermit.ui.components.forms import (
     ChoiceGroup,
     ComboBox,
@@ -46,6 +57,7 @@ from hermit.ui.components.widgets import (
     push_button,
     set_tooltip,
 )
+from hermit.ui.dialogs import ConfirmDialog
 from hermit.ui.formatting import date_and_time
 from hermit.ui.network_dialogs import (
     CopyButton,
@@ -57,11 +69,20 @@ from hermit.ui.network_dialogs import (
     NetworkCreatedDialog,
     PasswordDialog,
     ask_to_leave,
+    ask_to_rotate_password,
     endpoint_row,
+)
+from hermit.ui.network_sections import (
+    OnionPanel,
+    ProtectionPanel,
+    TorProgress,
+    TransportChoice,
+    transport_choice_of,
 )
 from hermit.utils.validation import validate_host, validate_port
 
-_ANNOUNCE_PAUSE_MS = 10_000
+#: Tor may have to start first, and an onion service takes longer than a direct connection.
+_TOR_TEST_SECONDS = 90.0
 
 
 class NetworkPage(QWidget):
@@ -82,6 +103,8 @@ class NetworkPage(QWidget):
         self._app = app
         #: The network that the user has chosen but not confirmed yet.
         self._chosen: NetworkProfile | None = None
+        #: The two check boxes as they are with direct connections. Tor fixes both of them.
+        self._direct = app.settings.current.tcp_enabled, app.settings.current.lan_enabled
         self._status = app.network_status
 
         page, layout = new_page(strings.SECTION_NETWORK)
@@ -129,9 +152,11 @@ class NetworkPage(QWidget):
 
     def _status_section(self) -> QWidget:
         self.status_view = StatusView()
+        self.tor_progress = TorProgress()
         self.last_error = label(role="small", wrap=True, selectable=True)
         section = divided(strings.CONNECTION_STATUS)
         section.body.addWidget(self.status_view)
+        section.body.addWidget(self.tor_progress)
         section.body.addWidget(self.last_error)
         return section
 
@@ -156,11 +181,18 @@ class NetworkPage(QWidget):
         self.restart_notice = Notice(self.restart_button)
         self.restart_notice.text.setText(strings.RESTART_NOTICE)
 
+        self.protection = ProtectionPanel()
+        self.onion: OnionPanel | None = None
+
         section = divided(strings.CONNECTION_SETTINGS)
         if profile.is_private:
             self._add_private_controls(section, profile)
         else:
-            self._add_open_controls(section, profile.mode)
+            self._add_open_controls(section, profile)
+        section.body.addSpacing(4)
+        section.body.addWidget(self.protection)
+        self.transport.changed.connect(self._on_transport_changed)
+        self._on_transport_changed()
         section.body.addWidget(self.network_note)
         section.body.addWidget(self.restart_notice)
         section.body.addLayout(row(self.apply_button))
@@ -168,14 +200,22 @@ class NetworkPage(QWidget):
             self._add_member_actions(section, profile)
         return section
 
-    def _add_open_controls(self, section: Section, mode: NetworkMode) -> None:
+    def _add_open_controls(self, section: Section, profile: NetworkProfile) -> None:
         settings = self._app.settings.current
+        is_local = profile.mode is NetworkMode.LOCAL_ONLY
+        self.transport = (
+            TransportChoice(Transport.DIRECT, blocked=Transport.TOR, reason=strings.NO_TOR_ON_LAN)
+            if is_local
+            else TransportChoice(self._app.profiles.get(profile.id).transport)
+        )
         self.lan_checkbox = QCheckBox(strings.LAN_ENABLE, checked=settings.lan_enabled)
         self.lan_checkbox.toggled.connect(self._clear_note)
-        section.body.addWidget(self.lan_checkbox)
-        section.body.addWidget(label(strings.LAN_HINT, "small", wrap=True))
-        if mode is NetworkMode.LOCAL_ONLY:
+        self.lan_hint = label(strings.LAN_HINT, "small", wrap=True)
+        if is_local:
+            section.body.addWidget(self.lan_checkbox)
+            section.body.addWidget(self.lan_hint)
             section.body.addWidget(label(strings.LOCAL_ONLY_NOTE, "small", wrap=True))
+            section.body.addWidget(self.transport)
             self.apply_button.clicked.connect(self._apply_local_only)
             return
         self.tcp_checkbox = QCheckBox(strings.TCP_ENABLE, checked=settings.tcp_enabled)
@@ -197,18 +237,24 @@ class NetworkPage(QWidget):
             line_edit.textChanged.connect(self._on_endpoint_edited)
         self.tcp_checkbox.toggled.connect(self._on_endpoint_edited)
         self.apply_button.clicked.connect(self._apply_public)
+        self.tcp_hint = label(strings.TCP_HINT, "small", wrap=True)
+        section.body.addWidget(self.transport)
         section.body.addSpacing(8)
         section.body.addWidget(self.tcp_checkbox)
-        section.body.addWidget(label(strings.TCP_HINT, "small", wrap=True))
+        section.body.addWidget(self.tcp_hint)
         section.body.addLayout(
             endpoint_row((strings.TCP_HOST, self.host_input), (strings.TCP_PORT, self.port_input))
         )
-        section.body.addWidget(label(strings.PUBLIC_NODES_NOTE, "small", wrap=True))
+        self.nodes_note = label(strings.PUBLIC_NODES_NOTE, "small", wrap=True)
+        section.body.addWidget(self.nodes_note)
         test = QHBoxLayout()
         test.setSpacing(10)
         test.addWidget(self.test_button)
         test.addWidget(self.test_note, 1)
         section.body.addLayout(test)
+        section.body.addSpacing(8)
+        section.body.addWidget(self.lan_checkbox)
+        section.body.addWidget(self.lan_hint)
 
     def _add_private_controls(self, section: Section, profile: NetworkProfile) -> None:
         self.private_name = label(profile.display_name, "contact")
@@ -218,6 +264,7 @@ class NetworkPage(QWidget):
         section.body.addSpacing(4)
 
         self.hosting: HostingFields | None = None
+        self.transport = transport_choice_of(self._app.profiles.get(profile.id))
         connection = profile.connection
         if connection is ConnectionType.TCP_HOST:
             self.hosting = HostingFields(self._app, profile)
@@ -235,7 +282,12 @@ class NetworkPage(QWidget):
                     (strings.TCP_HOST, self.host_input), (strings.TCP_PORT, self.port_input)
                 )
             )
-        if connection is ConnectionType.LAN:
+        elif connection is ConnectionType.ONION_HOST:
+            self.onion = OnionPanel(self._app, self._attempt)
+            section.body.addWidget(self.onion)
+        section.body.addSpacing(4)
+        section.body.addWidget(self.transport)
+        if connection in (ConnectionType.LAN, ConnectionType.ONION_HOST):
             self.apply_button.hide()
         else:
             self.port_input.returnPressed.connect(self._apply_private)
@@ -243,6 +295,11 @@ class NetworkPage(QWidget):
             self.apply_button.clicked.connect(self._apply_private)
 
     def _add_member_actions(self, section: Section, profile: NetworkProfile) -> None:
+        """What a member can do depends on the role, and on how the host checks its members."""
+        self.invite_button = push_button(strings.CREATE_INVITATION, "primary", "add-user")
+        self.invite_button.clicked.connect(self.create_invitation)
+        self.access_button = push_button(strings.MANAGE_ACCESS, icon="users")
+        self.access_button.clicked.connect(self.manage_access)
         self.copy_details_button = CopyButton(
             strings.COPY_DETAILS,
             lambda: strings.connection_details(self._app.profiles.get(profile.id)),
@@ -252,31 +309,39 @@ class NetworkPage(QWidget):
         self.leave_button = push_button(strings.LEAVE_NETWORK, "danger", "leave")
         self.leave_button.clicked.connect(self._leave)
         section.body.addSpacing(8)
+        section.body.addLayout(row(self.invite_button, self.access_button))
         section.body.addLayout(row(self.copy_details_button))
         section.body.addLayout(row(self.password_button, self.leave_button))
 
     def _announce_section(self) -> QWidget:
+        settings = self._app.settings.current
         self.auto_announce_checkbox = QCheckBox(
-            strings.AUTO_ANNOUNCE, checked=self._app.settings.current.auto_announce
+            strings.AUTO_ANNOUNCE, checked=settings.auto_announce
         )
         self.auto_announce_checkbox.toggled.connect(
             lambda enabled: self._app.update_settings(auto_announce=enabled)
         )
-        self.announce_button = push_button(strings.ANNOUNCE_NOW, icon="announce")
-        self.announce_button.clicked.connect(self._announce)
-        self.announce_note = label(role="small", wrap=True)
+        self.announce_name_checkbox = QCheckBox(
+            strings.ANNOUNCE_NAME, checked=settings.announce_name
+        )
+        self.announce_name_checkbox.toggled.connect(
+            lambda enabled: self._app.update_settings(announce_name=enabled)
+        )
+        self.announce = AnnounceControl(self._app)
+        self.announce_button, self.announce_note = self.announce.button, self.announce.note
+        self.announce.announced.connect(self.show_last_announcement)
         self.last_announcement = label(role="small", wrap=True)
-        # A second click would only repeat what the network is already passing on.
-        self._announce_pause = QTimer(self, singleShot=True, interval=_ANNOUNCE_PAUSE_MS)
-        self._announce_pause.timeout.connect(self._update_announce_button)
         section = divided(strings.ANNOUNCEMENTS)
         section.body.addWidget(self.auto_announce_checkbox)
         section.body.addWidget(label(strings.AUTO_ANNOUNCE_HINT, "small", wrap=True))
+        section.body.addWidget(self.announce_name_checkbox)
+        section.body.addWidget(label(strings.ANNOUNCE_NAME_HINT, "small", wrap=True))
+        section.body.addSpacing(4)
+        section.body.addWidget(self.announce)
+        section.body.addWidget(self.last_announcement)
+        section.body.addWidget(label(strings.ANNOUNCE_PRIVACY, "small", wrap=True))
         if self._app.network_profile.mode is NetworkMode.PUBLIC:
             section.body.addWidget(label(strings.ANNOUNCE_ONCE_HINT, "small", wrap=True))
-        section.body.addLayout(row(self.announce_button))
-        section.body.addWidget(self.announce_note)
-        section.body.addWidget(self.last_announcement)
         self.show_last_announcement()
         return section
 
@@ -337,11 +402,19 @@ class NetworkPage(QWidget):
             return
         has_left = profile.state is ProfileState.LEFT
         self.private_name.setText(profile.display_name)
-        role = strings.ROLES[profile.connection] if profile.connection else ""
-        self.role_label.setText(strings.REJOIN_TEXT if has_left else role)
+        is_managed = profile.access is AccessMode.MEMBERS
+        role = strings.role_text(profile)
+        if has_left:
+            role = strings.REJOIN_WITH_INVITATION if is_managed else strings.REJOIN_TEXT
+        self.role_label.setText(role)
         self.leave_button.setVisible(not has_left)
         changes = profile.is_owner and not has_left
         self.password_button.setText(strings.CHANGE_PASSWORD if changes else strings.ENTER_PASSWORD)
+        # Members of a managed network never see its password. The host hands it out.
+        self.password_button.setVisible(not is_managed or profile.is_owner)
+        self.copy_details_button.setVisible(not is_managed)
+        self.invite_button.setVisible(profile.is_owner and not has_left)
+        self.access_button.setVisible(profile.is_owner and is_managed and not has_left)
 
     def _current_profile(self) -> NetworkProfile | None:
         opened = self._app.network_profile.id
@@ -350,14 +423,13 @@ class NetworkPage(QWidget):
     def set_status(self, status: NetworkStatus) -> None:
         self._status = status
         self.status_view.set_status(status)
+        self.tor_progress.set_status(status)
+        self.announce.set_status(status)
+        if self.onion is not None:
+            self.onion.set_status(status)
         problem = status.error or status.host.problem or status.tcp.last_error
         self.last_error.setText(f"{strings.LAST_ERROR}: {problem}" if problem else "")
         self.last_error.setVisible(bool(problem))
-        self._update_announce_button()
-        if status.has_interface and not status.address_ready:
-            show_result(self.announce_note, strings.PREPARING_ADDRESS, ok=True)
-        elif self.announce_note.text() == strings.PREPARING_ADDRESS:
-            self.announce_note.setText("")
         self._show_details(status)
 
     def _show_details(self, status: NetworkStatus) -> None:
@@ -376,6 +448,30 @@ class NetworkPage(QWidget):
             text = strings.NONE if value is None else str(value)
             self._advanced_values[name].setText(text)
             set_tooltip(self._advanced_values[name], text)
+
+    def _on_transport_changed(self) -> None:
+        """Switch off what does not work with Tor, and say why."""
+        is_tor = self.transport.is_tor
+        self._clear_note()
+        self.protection.setVisible(is_tor)
+        self.protection.set_active(self._app.network_status.uses_tor)
+        if self._app.network_profile.mode is not NetworkMode.PUBLIC:
+            return
+        self._on_endpoint_edited()
+        self.lan_hint.setText(strings.LAN_NOT_WITH_TOR if is_tor else strings.LAN_HINT)
+        self.tcp_hint.setText(strings.TOR_NODE_HINT if is_tor else strings.TCP_HINT)
+        self.nodes_note.setText(
+            strings.PUBLIC_NODES_TOR_NOTE if is_tor else strings.PUBLIC_NODES_NOTE
+        )
+        # Without a node there would be nothing that Tor could connect to.
+        if is_tor and self.tcp_checkbox.isEnabled():
+            self._direct = self.tcp_checkbox.isChecked(), self.lan_checkbox.isChecked()
+        for box, saved, with_tor in zip(
+            (self.tcp_checkbox, self.lan_checkbox), self._direct, (True, False), strict=True
+        ):
+            if is_tor or not box.isEnabled():
+                box.setChecked(with_tor if is_tor else saved)
+            box.setEnabled(not is_tor)
 
     def _show_advanced(self, visible: bool) -> None:
         self.advanced.setVisible(visible)
@@ -453,6 +549,13 @@ class NetworkPage(QWidget):
         dialog.open()
 
     def join_network(self) -> None:
+        """Ask for an invitation. The manual way stays available in the dialog."""
+        dialog = ImportInvitationDialog(self.window(), self._app)
+        dialog.joined.connect(lambda profile: self._on_joined(profile, connect=True))
+        dialog.manual_requested.connect(self.join_manually)
+        dialog.open()
+
+    def join_manually(self) -> None:
         dialog = JoinNetworkDialog(self.window(), self._app)
         dialog.saved.connect(self._on_joined)
         dialog.open()
@@ -470,10 +573,37 @@ class NetworkPage(QWidget):
 
     def _change_password(self) -> None:
         profile = self._current_profile()
-        if profile is not None:
+        if profile is not None and profile.is_host and profile.access is AccessMode.MEMBERS:
+            ask_to_rotate_password(self.window(), self._app, profile, self._on_password_rotated)
+        elif profile is not None:
             dialog = PasswordDialog(self.window(), self._app, profile)
             dialog.saved.connect(self._on_password_saved)
             dialog.open()
+
+    def _on_password_rotated(self) -> None:
+        show_result(self.network_note, strings.PASSWORD_CHANGED, ok=True)
+
+    def create_invitation(self) -> None:
+        """An individual invitation, or the link of a network that everybody can enter."""
+        profile = self._current_profile()
+        if profile is None:
+            return
+        if profile.access is AccessMode.MEMBERS:
+            CreateInvitationDialog(self.window(), self._app).open()
+        else:
+            SharedInvitationDialog(self.window(), self._app).open()
+
+    def manage_access(self) -> None:
+        AccessDialog(self.window(), self._app).open()
+
+    def _attempt(self, action: Callable[[], object]) -> bool:
+        try:
+            action()
+        except HermitError as exc:
+            show_result(self.network_note, exc.user_message, ok=False)
+            return False
+        self._clear_note()
+        return True
 
     def _on_password_saved(self) -> None:
         self.refresh()
@@ -499,18 +629,34 @@ class NetworkPage(QWidget):
     # --- Settings of the open profile -------------------------------------------------------------
 
     def _apply_public(self) -> None:
-        changes: dict[str, object] = {
-            "lan_enabled": self.lan_checkbox.isChecked(),
-            "tcp_enabled": self.tcp_checkbox.isChecked(),
-        }
-        if self.tcp_checkbox.isChecked():
-            # The service validates the text and stores the canonical form.
-            changes |= {"tcp_host": self.host_input.text(), "tcp_port": self.port_input.text()}
+        self._confirm_transport(self._save_public)
+
+    def _confirm_transport(self, save: Callable[[], None]) -> None:
+        """Leaving Tor needs a decision of its own, because it shows the address of the user."""
+        saved = self._app.profiles.get(self._app.network_profile.id).transport
+        if saved is not Transport.TOR or self.transport.is_tor:
+            save()
+            return
+        dialog = ConfirmDialog(
+            self.window(), strings.LEAVE_TOR_TITLE, strings.LEAVE_TOR_TEXT, strings.LEAVE_TOR
+        )
+        dialog.confirmed.connect(lambda _: save())
+        dialog.open()
+
+    def _save_public(self) -> None:
         try:
-            settings = self._app.update_settings(**changes)
+            # The service validates the texts and stores the canonical form.
+            self._app.update_public_connection(
+                transport=self.transport.value,
+                lan_enabled=self.lan_checkbox.isChecked(),
+                tcp_enabled=self.tcp_checkbox.isChecked(),
+                host=self.host_input.text(),
+                port=self.port_input.text(),
+            )
         except HermitError as exc:
             show_result(self.network_note, exc.user_message, ok=False)
             return
+        settings = self._app.settings.current
         if settings.tcp_enabled:
             self.host_input.setText(settings.tcp_host)
             self.port_input.setText(str(settings.tcp_port))
@@ -526,16 +672,32 @@ class NetworkPage(QWidget):
         self.test_note.setText("")
 
     def _test_endpoint(self) -> None:
-        """Open one TCP connection to the endpoint in the fields, without using it."""
+        """Open one connection to the endpoint in the fields, without using it.
+
+        It takes the way that is chosen above, so a test with Tor does not show the IP address.
+        """
         self._cancel_test()
+        transport = self.transport.value
         try:
             host = validate_host(self.host_input.text())
             port = validate_port(self.port_input.text())
+            check_endpoint(transport, host)
         except HermitError as exc:
             self.test_note.setText(exc.user_message)
             return
-        self.test_note.setText(strings.TESTING_CONNECTION)
-        self._test = EndpointCheck(host, port, self._report_test)
+        is_tor = transport is Transport.TOR
+        self.test_note.setText(
+            strings.TESTING_THROUGH_TOR if is_tor else strings.TESTING_CONNECTION
+        )
+        self._test = EndpointCheck(
+            host,
+            port,
+            self._report_test,
+            _TOR_TEST_SECONDS if is_tor else TIMEOUT_SECONDS,
+            lambda is_cancelled: self._app.open_test_connection(
+                host, port, transport, is_cancelled
+            ),
+        )
         self._test.start()
 
     def _report_test(self, test: EndpointCheck, result: EndpointResult) -> None:
@@ -546,7 +708,7 @@ class NetworkPage(QWidget):
         if test is not self._test:  # The address has been changed since then.
             return
         self._test = None
-        text = strings.ENDPOINT_RESULTS[result]
+        text = test.problem or strings.ENDPOINT_RESULTS[result]
         if result is EndpointResult.REACHABLE:
             text = f"{text}. {strings.ENDPOINT_REACHABLE_NOTE}"
         self.test_note.setText(text)
@@ -565,6 +727,9 @@ class NetworkPage(QWidget):
         self._on_applied()
 
     def _apply_private(self) -> None:
+        self._confirm_transport(self._save_private)
+
+    def _save_private(self) -> None:
         host = self.hosting.address if self.hosting else self.host_input.text()
         try:
             self._app.profiles.update_connection(
@@ -572,6 +737,7 @@ class NetworkPage(QWidget):
                 host=host,
                 port=self.port_input.text(),
                 hosting_enabled=self.hosting.enabled.isChecked() if self.hosting else None,
+                transport=self.transport.value,
             )
         except HermitError as exc:
             show_result(self.network_note, exc.user_message, ok=False)
@@ -589,21 +755,3 @@ class NetworkPage(QWidget):
         last = self._app.settings.current.last_announced_at
         text = date_and_time(last) if last else strings.NEVER
         self.last_announcement.setText(strings.LAST_ANNOUNCEMENT.format(time=text))
-
-    def _update_announce_button(self) -> None:
-        self.announce_button.setEnabled(
-            self._status.has_neighbours
-            and self._status.address_ready
-            and not self._announce_pause.isActive()
-        )
-
-    def _announce(self) -> None:
-        try:
-            self._app.announce()
-        except HermitError as exc:
-            show_result(self.announce_note, exc.user_message, ok=False)
-            return
-        show_result(self.announce_note, strings.ANNOUNCEMENT_SENT, ok=True)
-        self._announce_pause.start()
-        self._update_announce_button()
-        self.show_last_announcement()

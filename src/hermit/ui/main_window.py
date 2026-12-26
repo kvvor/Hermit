@@ -1,16 +1,19 @@
 """The main window: onboarding on first launch, then sidebar and conversations."""
 
 import logging
+from enum import Enum
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QDialog,
     QHBoxLayout,
     QLineEdit,
     QMainWindow,
     QMenu,
+    QPushButton,
     QSplitter,
     QStackedWidget,
     QVBoxLayout,
@@ -22,11 +25,14 @@ from hermit.core.errors import HermitError
 from hermit.core.events import (
     AddressAnnounced,
     ConversationsChanged,
+    DiscoveryChanged,
     Event,
     GroupChanged,
     InvalidMessageRejected,
+    MembersChanged,
     MessageAdded,
     MessageUpdated,
+    NetworkJoined,
     NetworkStatusChanged,
     QuarantineChanged,
 )
@@ -34,11 +40,14 @@ from hermit.models.group import Group, GroupState, group_id_of
 from hermit.models.network import NetworkStatus, TcpState
 from hermit.models.network_profile import NetworkMode, NetworkProfile
 from hermit.ui import icons, strings
+from hermit.ui.access_dialogs import AccessDialog, ImportInvitationDialog
 from hermit.ui.appearance import Appearance
 from hermit.ui.chat_view import ChatView
 from hermit.ui.components.atmosphere import AtmosphereSurface, GrainSurface
+from hermit.ui.components.contact_list import ContactList
 from hermit.ui.components.conversation_list import ConversationList
 from hermit.ui.components.forms import Notice
+from hermit.ui.components.notices import ConnectionNotice, RequestsNotice
 from hermit.ui.components.status_view import NetworkLabel, StatusView
 from hermit.ui.components.widgets import (
     ElidedLabel,
@@ -48,21 +57,32 @@ from hermit.ui.components.widgets import (
     line,
     push_button,
 )
+from hermit.ui.connection_panel import ConnectionPanel
 from hermit.ui.conversation_view import ConversationView
 from hermit.ui.dialogs import ConfirmDialog, ContactDialog
+from hermit.ui.discovery_view import DiscoveryView
 from hermit.ui.event_bridge import EventBridge
 from hermit.ui.group_dialogs import GroupDialog
 from hermit.ui.group_view import GroupView
 from hermit.ui.onboarding import OnboardingView
-from hermit.ui.settings_dialog import SettingsDialog
+from hermit.ui.settings_dialog import NETWORK, PRIVACY, SettingsDialog
 from hermit.ui.theme import COLORS
 
 log = logging.getLogger(__name__)
 
 _NOTICE_MS = 15_000
+_EMPTY_PAGE, _CHAT_PAGE, _DISCOVERY_PAGE = range(3)
+
+
+class Tab(Enum):
+    MESSAGES = strings.MESSAGES
+    CONTACTS = strings.CONTACTS
+    DISCOVERY = strings.DISCOVERY
 
 
 class Sidebar(GrainSurface):
+    #: The user has chosen a section.
+    tab_chosen = Signal(object)
     new_contact_requested = Signal()
     new_group_requested = Signal()
     settings_requested = Signal()
@@ -86,19 +106,34 @@ class Sidebar(GrainSurface):
         self.new_group.setShortcut(QKeySequence("Ctrl+G"))
         self.new_group.triggered.connect(self.new_group_requested)
         self.new_conversation.setMenu(self.new_menu)
+        self.tabs: dict[Tab, QPushButton] = {}
+        group = QButtonGroup(self)
+        sections = QHBoxLayout()
+        sections.setContentsMargins(12, 0, 12, 10)
+        sections.setSpacing(4)
+        for tab in Tab:
+            button = push_button(tab.value, "tab")
+            button.setCheckable(True)
+            button.clicked.connect(lambda _=False, tab=tab: self.tab_chosen.emit(tab))
+            group.addButton(button)
+            self.tabs[tab] = button
+            sections.addWidget(button, 1)
+        self.tabs[Tab.MESSAGES].setChecked(True)
         self.conversations = ConversationList()
+        self.contacts = ContactList()
         self.empty = label(role="secondary")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.empty.setContentsMargins(0, 24, 0, 0)
         self.lists = QStackedWidget()
         self.lists.addWidget(self.conversations)
+        self.lists.addWidget(self.contacts)
         self.lists.addWidget(self.empty)
         self.notice = label(role="small", wrap=True)
         self.notice.hide()
         self.announce_hint = AnnounceHint()
         self.announce_hint.hide()
         self.network = NetworkLabel(profile)
-        self.status = StatusView()
+        self.status = StatusView(clickable=True)
         self.settings_button = icon_button("settings", f"{strings.SETTINGS} (Ctrl+,)")
         self.settings_button.clicked.connect(self.settings_requested)
 
@@ -117,11 +152,12 @@ class Sidebar(GrainSurface):
         tools.addWidget(self.search)
         tools.addWidget(self.new_conversation)
         connection = QVBoxLayout()
-        connection.setSpacing(6)
+        connection.setSpacing(3)
+        self.network.setContentsMargins(6, 2, 6, 0)
         connection.addWidget(self.network)
         connection.addWidget(self.status)
         footer = QHBoxLayout()
-        footer.setContentsMargins(16, 10, 10, 12)
+        footer.setContentsMargins(10, 8, 10, 8)
         footer.setSpacing(8)
         footer.addLayout(connection, 1)
         footer.addWidget(self.settings_button)
@@ -133,6 +169,7 @@ class Sidebar(GrainSurface):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addLayout(header)
+        layout.addLayout(sections)
         layout.addLayout(tools)
         layout.addWidget(self.lists, 1)
         hints = QVBoxLayout()
@@ -159,15 +196,27 @@ class Sidebar(GrainSurface):
         self.notice.show()
         self._notice_timer.start()
 
+    @property
+    def tab(self) -> Tab:
+        return next(tab for tab, button in self.tabs.items() if button.isChecked())
+
+    def show_tab(self, tab: Tab) -> None:
+        self.tabs[tab].setChecked(True)
+        self.update_empty_state()
+
     def update_empty_state(self) -> None:
-        model = self.conversations.conversation_model
-        self.empty.setText(
-            strings.NO_SEARCH_RESULTS if model.is_filtered else strings.NO_CONVERSATIONS
-        )
-        self.lists.setCurrentIndex(0 if model.rowCount() else 1)
+        """Show the list of the section, or why it is empty."""
+        current, text = self.conversations, strings.NO_CONVERSATIONS
+        count = self.conversations.conversation_model.rowCount()
+        if self.tab is Tab.CONTACTS:
+            current, text = self.contacts, strings.NO_ACCEPTED_CONTACTS
+            count = self.contacts.count()
+        self.empty.setText(strings.NO_SEARCH_RESULTS if self.search.text().strip() else text)
+        self.lists.setCurrentWidget(current if count else self.empty)
 
     def _on_search(self, text: str) -> None:
         self.conversations.set_filter(text)
+        self.contacts.set_filter(text)
         self.update_empty_state()
 
     def _show_quarantine(self) -> None:
@@ -192,6 +241,12 @@ class AnnounceHint(Notice):
 class Workspace(QSplitter):
     """Sidebar and conversation area. Exists as soon as there is a profile."""
 
+    #: The user wants to see a page of the settings, or the people of the hosted network.
+    network_settings_requested = Signal()
+    privacy_settings_requested = Signal()
+    invitation_requested = Signal()
+    access_requested = Signal()
+
     def __init__(self, app: HermitApplication, appearance: Appearance) -> None:
         super().__init__(Qt.Orientation.Horizontal)
         self._app = app
@@ -214,26 +269,59 @@ class Workspace(QSplitter):
         chat_layout = QVBoxLayout(chat_surface)
         chat_layout.setContentsMargins(0, 0, 0, 0)
         chat_layout.addWidget(self.views)
+        self.discovery = DiscoveryView(app)
+        discovery_surface = GrainSurface(appearance, COLORS.chat)
+        discovery_layout = QVBoxLayout(discovery_surface)
+        discovery_layout.setContentsMargins(0, 0, 0, 0)
+        discovery_layout.addWidget(self.discovery)
         self.stack = QStackedWidget()
         self.stack.addWidget(self.empty_state)
         self.stack.addWidget(chat_surface)
+        self.stack.addWidget(discovery_surface)
+        #: What was open before Discovery.
+        self._last_page = _EMPTY_PAGE
+        self.connection_notice = ConnectionNotice(app.network_profile.display_name)
+        self.connection_notice.hide()
+        self.requests_notice = RequestsNotice()
+        self.requests_notice.hide()
+        main = GrainSurface(appearance, COLORS.chat)
+        main_layout = QVBoxLayout(main)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+        main_layout.addWidget(self.connection_notice)
+        main_layout.addWidget(self.requests_notice)
+        main_layout.addWidget(self.stack, 1)
+        self.panel: ConnectionPanel | None = None
+        self._status = app.network_status
 
         self.addWidget(self.sidebar)
-        self.addWidget(self.stack)
+        self.addWidget(main)
         self.setHandleWidth(1)
         self.setChildrenCollapsible(False)
         self.setStretchFactor(0, 0)
         self.setStretchFactor(1, 1)
         self.setSizes([300, 820])
 
-        self.sidebar.conversations.opened.connect(self.open_conversation)
-        self.sidebar.conversations.confirmed.connect(lambda: self.view.focus_input())
+        self.sidebar.tab_chosen.connect(self.show_tab)
+        for entries in (self.sidebar.conversations, self.sidebar.contacts):
+            entries.opened.connect(self.open_conversation)
+            entries.confirmed.connect(lambda: self.view.focus_input())
+        self.sidebar.status.clicked.connect(self.show_connection)
+        self.discovery.message_requested.connect(self.write_to)
+        self.discovery.privacy_settings_requested.connect(self.privacy_settings_requested)
+        self.discovery.announce.announced.connect(self.update_announce_hint)
+        self.connection_notice.retry_requested.connect(app.retry_connection)
+        self.connection_notice.settings_requested.connect(self.network_settings_requested)
+        self.connection_notice.invitation_requested.connect(self.invitation_requested)
+        self.requests_notice.review_requested.connect(self.access_requested)
         for view in (self.chat, self.group_chat):
             view.closed.connect(self._show_empty_state)
         hint = self.sidebar.announce_hint
         hint.announce_button.clicked.connect(self._announce)
         hint.dismiss_button.clicked.connect(self._dismiss_announce_hint)
         self.sidebar.set_quarantined(app.messaging.quarantined_count())
+        if app.network_profile.is_host:
+            self.requests_notice.set_pending(app.access.pending_count)
         self.refresh_conversations()
 
     @property
@@ -246,14 +334,65 @@ class Workspace(QSplitter):
         if view is not self.view:
             self.view.leave()
             self.views.setCurrentWidget(view)
-        self.stack.setCurrentIndex(1)
+        self._leave_discovery(_CHAT_PAGE)
         view.open(address)
-        if view.address is not None:
-            self.sidebar.conversations.select(address)
+        self._mark_opened()
+
+    def write_to(self, address: str) -> None:
+        """Open a conversation with somebody who may not be a contact, like after a search."""
+        if self.view is not self.chat:
+            self.view.leave()
+            self.views.setCurrentWidget(self.chat)
+        self._leave_discovery(_CHAT_PAGE)
+        self.chat.open_new(address)
+        self._mark_opened()
+        self.chat.focus_input()
+
+    def _mark_opened(self) -> None:
+        self.sidebar.conversations.select(self.view.address)
+        self.sidebar.contacts.select(self.view.address)
+
+    def show_tab(self, tab: Tab) -> None:
+        self.sidebar.show_tab(tab)
+        if tab is Tab.DISCOVERY:
+            if self.stack.currentIndex() != _DISCOVERY_PAGE:
+                self._last_page = self.stack.currentIndex()
+            self.stack.setCurrentIndex(_DISCOVERY_PAGE)
+            self.sidebar.conversations.select(None)
+            self.sidebar.contacts.select(None)
+        elif self.stack.currentIndex() == _DISCOVERY_PAGE:
+            self.stack.setCurrentIndex(self._last_page)
+            self._mark_opened()
+            self.view.window_activated()  # What is visible again may be read now.
+
+    def _leave_discovery(self, page: int) -> None:
+        self.stack.setCurrentIndex(page)
+        if self.sidebar.tab is Tab.DISCOVERY:
+            self.sidebar.show_tab(Tab.MESSAGES)
 
     def set_status(self, status: NetworkStatus) -> None:
+        self._status = status
         self.sidebar.status.set_status(status)
+        self.discovery.set_status(status)
+        self.connection_notice.set_status(status)
+        if self.panel is not None:
+            self.panel.set_status(status)
         self.update_announce_hint()
+
+    def show_connection(self) -> None:
+        """Open the details above the indicator."""
+        panel = ConnectionPanel(self.window(), self._app)
+        panel.settings_requested.connect(self.network_settings_requested)
+        panel.retry_requested.connect(self._app.retry_connection)
+        panel.closed.connect(self._forget_panel)
+        panel.set_status(self._status)
+        self.panel = panel
+        panel.open_above(self.sidebar.status)
+
+    def _forget_panel(self) -> None:
+        if self.panel is not None:
+            self.panel.deleteLater()
+            self.panel = None
 
     def update_announce_hint(self) -> None:
         """Only the public network needs it. The host of a private one asks all members."""
@@ -289,12 +428,18 @@ class Workspace(QSplitter):
     def refresh_conversations(self) -> None:
         self.sidebar.profile_name.setText(self._app.profile.display_name)
         self.sidebar.conversations.set_conversations(self._app.messaging.conversations())
+        self.sidebar.contacts.set_contacts(self._app.contacts.accepted())
         self.sidebar.update_empty_state()
         self.view.refresh()
+        if self.discovery.isVisible():  # Otherwise it reads everything when it is opened.
+            self.discovery.refresh()
 
     def _show_empty_state(self) -> None:
         self.sidebar.conversations.select(None)
-        self.stack.setCurrentIndex(0)
+        self.sidebar.contacts.select(None)
+        self._last_page = _EMPTY_PAGE
+        if self.stack.currentIndex() != _DISCOVERY_PAGE:
+            self.stack.setCurrentIndex(_EMPTY_PAGE)
 
 
 class MainWindow(QMainWindow):
@@ -363,6 +508,10 @@ class MainWindow(QMainWindow):
         sidebar.new_contact_requested.connect(self.add_contact)
         sidebar.new_group_requested.connect(self.add_group)
         sidebar.settings_requested.connect(self.open_settings)
+        self.workspace.network_settings_requested.connect(self.open_network_settings)
+        self.workspace.privacy_settings_requested.connect(self.open_privacy_settings)
+        self.workspace.invitation_requested.connect(self.use_invitation)
+        self.workspace.access_requested.connect(self.manage_access)
         self.workspace.set_status(self._app.network_status)
         self.setCentralWidget(self.workspace)
         for keys, action in (
@@ -387,6 +536,36 @@ class MainWindow(QMainWindow):
         )
         dialog.saved.connect(self._on_group_created)
         dialog.open()
+
+    @Slot()
+    def use_invitation(self) -> None:
+        dialog = ImportInvitationDialog(self, self._app)
+        dialog.manual_button.hide()  # The page with the other ways is in the settings.
+        dialog.joined.connect(self._open_joined)
+        dialog.open()
+
+    @Slot(object)
+    def _open_joined(self, profile: NetworkProfile) -> None:
+        self._app.profiles.select(profile.id)
+        self.restart()
+
+    @Slot()
+    def manage_access(self) -> None:
+        AccessDialog(self, self._app).open()
+
+    @Slot()
+    def open_network_settings(self) -> None:
+        self._open_page(NETWORK)
+
+    @Slot()
+    def open_privacy_settings(self) -> None:
+        self._open_page(PRIVACY)
+
+    def _open_page(self, page: int) -> None:
+        if self.settings_dialog is None:
+            self.open_settings()
+        assert self.settings_dialog is not None
+        self.settings_dialog.show_page(page)
 
     @Slot()
     def open_settings(self) -> None:
@@ -445,8 +624,22 @@ class MainWindow(QMainWindow):
                 workspace.chat.refresh_route()
                 if self.settings_dialog is not None:
                     self.settings_dialog.set_status(status)
+            case DiscoveryChanged():
+                if workspace.discovery.isVisible():
+                    workspace.discovery.refresh()
+            case MembersChanged(pending):
+                workspace.requests_notice.set_pending(pending)
+                for dialog in self.findChildren(AccessDialog):
+                    dialog.refresh()
+                if pending and not self.isActiveWindow():
+                    QApplication.alert(self)
+            case NetworkJoined():
+                workspace.sidebar.show_notice(
+                    strings.JOINED.format(name=self._app.network_profile.display_name)
+                )
             case AddressAnnounced():
                 workspace.update_announce_hint()
+                workspace.discovery.announce.refresh()
                 if self.settings_dialog is not None:
                     self.settings_dialog.network.show_last_announcement()
 
@@ -486,9 +679,13 @@ class MainWindow(QMainWindow):
         if self.workspace is not None:
             self.workspace.refresh_network_name()
             self.workspace.update_announce_hint()
+            self.workspace.discovery.refresh()
 
     @Slot()
     def _focus_search(self) -> None:
         if self.workspace is not None:
+            if self.workspace.discovery.isVisible():
+                self.workspace.discovery.focus_search()
+                return
             self.workspace.sidebar.search.setFocus()
             self.workspace.sidebar.search.selectAll()

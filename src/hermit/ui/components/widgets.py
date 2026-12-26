@@ -51,7 +51,9 @@ def push_button(text: str, variant: str = "", icon: str | None = None) -> QPushB
     if variant:
         button.setProperty("variant", variant)
     if icon:
-        button.setIcon(icons.icon(icon))
+        is_primary = variant == "primary"
+        tint = COLORS.text_on_accent if is_primary else COLORS.text_secondary
+        button.setIcon(icons.icon(icon, tint=tint))
         button.setIconSize(QSize(18, 18))
     return button
 
