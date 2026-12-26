@@ -8,13 +8,17 @@ from pathlib import Path
 import LXMF
 import RNS
 from LXMF.LXMF import display_name_from_app_data
+from RNS.Interfaces.AutoInterface import AutoInterface, AutoInterfacePeer
+from RNS.Interfaces.TCPInterface import TCPClientInterface
 
 from hermit.core.errors import NetworkError
 from hermit.core.identity_service import LXMF_DELIVERY_ASPECT, delivery_address
 from hermit.core.protocol import NAMESPACE
 from hermit.core.transport import RouteInfo
+from hermit.models.discovery import AnnouncedPeer
 from hermit.models.message import DeliveryOutcome, IncomingMessage, SignatureState
 from hermit.network.capability_query import REQUEST_PATH, CapabilityQuery
+from hermit.network.outbound_interface import OutboundInterface
 from hermit.utils.text import clean_single_line
 from hermit.utils.validation import MAX_INCOMING_CHARS, plausible_timestamp
 
@@ -46,6 +50,8 @@ class LxmfService:
         on_announce: Callable[[str], None],
         network_available: Callable[[], bool],
         capabilities_for: Callable[[str], object | None],
+        announce_name: Callable[[], bool] = lambda: True,
+        on_peer: Callable[[AnnouncedPeer], None] = lambda _peer: None,
     ) -> None:
         self.address = delivery_address(identity)
         self._storage_parent = storage_parent
@@ -55,6 +61,9 @@ class LxmfService:
         self._on_announce = on_announce
         self._network_available = network_available
         self._capabilities_for = capabilities_for
+        self._announce_name = announce_name
+        self._on_peer = on_peer
+        self._announce_handler: _DeliveryAnnounceHandler | None = None
         self._router: LXMF.LXMRouter | None = None
         self._destination: RNS.Destination | None = None
 
@@ -92,7 +101,10 @@ class LxmfService:
             REQUEST_PATH, self._answer_capability_request, allow=RNS.Destination.ALLOW_ALL
         )
         self._router, self._destination = router, destination
-        RNS.Transport.register_announce_handler(_DeliveryAnnounceHandler(self._on_announce))
+        # Only now: LXMF does not answer path requests with the name if there was none before.
+        self.update_announced_name()
+        self._announce_handler = _DeliveryAnnounceHandler(self._handle_announce)
+        RNS.Transport.register_announce_handler(self._announce_handler)
         log.info("LXMF %s started", LXMF.__version__)
         if not self.address_ready:
             threading.Thread(
@@ -124,8 +136,23 @@ class LxmfService:
 
     def set_display_name(self, name: str) -> None:
         self._display_name = name
+        self.update_announced_name()
+
+    def update_announced_name(self) -> None:
+        """Use the current settings for the next announcement, and for answers to other nodes."""
         if self._destination is not None:
-            self._destination.display_name = name
+            self._destination.display_name = self._announced_name
+
+    @property
+    def _announced_name(self) -> str | None:
+        return self._display_name if self._announce_name() else None
+
+    def stop_listening(self) -> None:
+        """Report no more announcements, because the profile is being closed."""
+        handler, self._announce_handler = self._announce_handler, None
+        if handler is not None:
+            handler.is_active = False
+            RNS.Transport.deregister_announce_handler(handler)
 
     # --- MessageTransport -----------------------------------------------------------------
 
@@ -204,6 +231,18 @@ class LxmfService:
                 self._router.unignore_destination(target)
 
     # --- Internal ---------------------------------------------------------------------------
+
+    def _handle_announce(self, target: bytes, *, is_path_response: bool) -> None:
+        """An identity became known or a route changed. Called on a thread of RNS."""
+        self._on_announce(target.hex())
+        # The answer to a path request repeats an older announcement, which proves nothing new.
+        hops, interface = None, None
+        if RNS.Transport.has_path(target):
+            hops = RNS.Transport.hops_to(target)
+            interface = _interface_name(RNS.Transport.next_hop_interface(target))
+        self._on_peer(
+            AnnouncedPeer(target.hex(), _claimed_name(target), hops, interface, is_path_response)
+        )
 
     def _require(self) -> tuple[LXMF.LXMRouter, RNS.Destination]:
         if self._router is None or self._destination is None:
@@ -333,12 +372,17 @@ class _DeliveryAnnounceHandler:
     aspect_filter = LXMF_DELIVERY_ASPECT
     receive_path_responses = True
 
-    def __init__(self, callback: Callable[[str], None]) -> None:
+    def __init__(self, callback: Callable[..., None]) -> None:
         self._callback = callback
+        self.is_active = True
 
-    def received_announce(self, destination_hash, announced_identity, app_data) -> None:
+    def received_announce(
+        self, destination_hash, announced_identity, app_data, announce_packet_hash, is_path_response
+    ) -> None:
+        if not self.is_active:
+            return  # A thread of RNS that was started before the profile was closed.
         try:
-            self._callback(destination_hash.hex())
+            self._callback(destination_hash, is_path_response=bool(is_path_response))
         except Exception:  # runs on an RNS thread
             log.exception("An announcement could not be processed")
 
@@ -364,6 +408,19 @@ def _claimed_name(target: bytes) -> str | None:
     except Exception:  # noqa: BLE001 - app_data is arbitrary remote data
         return None
     return clean_single_line(name) or None if isinstance(name, str) else None
+
+
+def _interface_name(interface: object) -> str | None:
+    """The kind of the interface. Its own name could contain an address."""
+    if isinstance(interface, AutoInterface | AutoInterfacePeer):
+        return "Local network"
+    if isinstance(interface, OutboundInterface):
+        return "Tor" if interface.uses_tor else "TCP"
+    if isinstance(interface, TCPClientInterface):
+        listener = getattr(interface, "parent_interface", None)
+        is_onion = listener is not None and getattr(listener, "bind_ip", "") == "127.0.0.1"
+        return "Tor" if is_onion else "TCP"
+    return None
 
 
 def _to_incoming(message: LXMF.LXMessage) -> IncomingMessage:

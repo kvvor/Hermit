@@ -134,7 +134,20 @@ class Announcer:
         self.count += 1
 
     # ReticulumManager
+    is_removed = False
+
     def poll(self): ...
+
+    def check_isolation(self): ...
+
+    def tor_status(self):
+        return NetworkStatus().tor
+
+    def onion_status(self):
+        return NetworkStatus().onion
+
+    def join_status(self):
+        return NetworkStatus().joining
 
     def lan_status(self):
         return LanStatus()
