@@ -51,7 +51,7 @@ hermit = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # The public Tor network is only used if somebody asks for it: pytest -m tor
-addopts = "-ra --strict-markers -m 'not tor'"
+addopts = "-ra --strict-markers"
 pythonpath = ["tests"]
 qt_api = "pyside6"
 markers = [
