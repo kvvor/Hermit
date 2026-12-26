@@ -47,3 +47,10 @@ class StorageError(HermitError):
 
 class NetworkError(HermitError):
     """The network stack could not be started or used."""
+
+
+class BlockedError(NetworkError, PermissionError):
+    """The network policy of the open profile does not allow a connection.
+
+    It is an ``OSError`` too, so that every library treats it like a failed connection.
+    """

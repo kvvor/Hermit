@@ -7,7 +7,9 @@ presence mechanism, and Hermit does not pretend that it has.
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from hermit.models.network_profile import NetworkMode
+from hermit.models.access import JoinState, JoinStatus
+from hermit.models.network_profile import NetworkMode, Transport
+from hermit.models.tor import OnionStatus, TorState, TorStatus
 
 
 class NetworkPhase(StrEnum):
@@ -43,6 +45,12 @@ class NetworkState(StrEnum):
     """Single headline state for the status indicator."""
 
     INITIALIZING = "initializing"
+    #: Tor is starting. Nothing is connected yet, and nothing is wrong.
+    TOR_CONNECTING = "tor_connecting"
+    #: Tor is not available. The kill switch keeps everything back.
+    BLOCKED = "blocked"
+    JOINING = "joining"
+    JOIN_REFUSED = "join_refused"
     LOCAL_ACTIVE = "local_active"
     TCP_CONNECTING = "tcp_connecting"
     TCP_CONNECTED = "tcp_connected"
@@ -95,6 +103,15 @@ class HostStatus:
     problem: str | None = None
 
 
+_TOR_IS_STARTING = (
+    TorState.DISABLED,
+    TorState.STARTING,
+    TorState.BOOTSTRAPPING,
+    TorState.CONNECTING,
+    TorState.STOPPING,
+)
+
+
 @dataclass(frozen=True, slots=True)
 class NetworkStatus:
     phase: NetworkPhase = NetworkPhase.INITIALIZING
@@ -107,6 +124,16 @@ class NetworkStatus:
     mode: NetworkMode = NetworkMode.PUBLIC
     host: HostStatus = field(default_factory=HostStatus)
     membership: Membership = Membership.NOT_USED
+    transport: Transport = Transport.DIRECT
+    tor: TorStatus = field(default_factory=TorStatus)
+    onion: OnionStatus = field(default_factory=OnionStatus)
+    joining: JoinStatus = field(default_factory=JoinStatus)
+    #: The host has closed the door: this user was removed from the private network.
+    is_removed: bool = False
+
+    @property
+    def uses_tor(self) -> bool:
+        return self.transport is Transport.TOR
 
     @property
     def headline(self) -> NetworkState:
@@ -116,6 +143,13 @@ class NetworkStatus:
             return NetworkState.ERROR
         if self.phase is NetworkPhase.STOPPED:
             return NetworkState.UNAVAILABLE
+        if self.joining.state is JoinState.REFUSED or self.is_removed:
+            return NetworkState.JOIN_REFUSED
+        if self.uses_tor and not self.tor.is_connected:
+            is_starting = self.tor.state in _TOR_IS_STARTING
+            return NetworkState.TOR_CONNECTING if is_starting else NetworkState.BLOCKED
+        if self.joining.state is not JoinState.NOT_USED:
+            return NetworkState.JOINING
         if self.membership is Membership.VERIFIED:
             return NetworkState.PRIVATE_VERIFIED
         if self.host.listening:

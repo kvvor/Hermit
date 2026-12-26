@@ -9,6 +9,7 @@ from collections.abc import Sequence
 import RNS
 
 from hermit.core.errors import InvalidAddressError, ValidationError
+from hermit.utils.onion import is_onion_address
 from hermit.utils.text import MAX_NAME_LENGTH, clean_single_line
 
 ADDRESS_BYTES = RNS.Reticulum.TRUNCATED_HASHLENGTH // 8
@@ -107,6 +108,13 @@ def validate_host(text: str) -> str:
         ascii_host = host.rstrip(".").encode("idna").decode("ascii")
     except UnicodeError as exc:
         raise ValidationError(message) from exc
+    if ascii_host.lower().endswith(".onion"):
+        ascii_host = ascii_host.lower()
+        if not is_onion_address(ascii_host):
+            raise ValidationError(
+                "The onion address is not valid. It has 56 characters before “.onion”. "
+                "Copy it again."
+            )
     labels = ascii_host.split(".")
     if len(ascii_host) > 253 or not all(_HOSTNAME_LABEL.fullmatch(label) for label in labels):
         raise ValidationError(message)
