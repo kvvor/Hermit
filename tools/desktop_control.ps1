@@ -3,7 +3,7 @@
     Controls the built Hermit.exe through the accessibility interface of Windows.
 .DESCRIPTION
     Used by packaged_test.ps1 and packaged_tor_test.ps1. The including script defines $root,
-    $python, $Executable and $data. Every instance has a name, which is also its folder in $data.
+    $python, $Executable, $data and $Patience. Every instance has a name, which is also its folder in $data.
 #>
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Hermit -Name User32 -MemberDefinition @'
@@ -19,7 +19,7 @@ $Everything = [System.Windows.Automation.Condition]::TrueCondition
 $script:started = @{}
 
 function Wait-For([string]$What, [scriptblock]$Condition, [int]$Seconds = 15) {
-    $end = (Get-Date).AddSeconds($Seconds)
+    $end = (Get-Date).AddSeconds($Seconds * $Patience)
     while ($true) {
         try { $result = & $Condition } catch [System.Windows.Automation.ElementNotAvailableException] { $result = $null }
         if ($result) { return $result }

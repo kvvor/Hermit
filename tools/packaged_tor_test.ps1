@@ -14,10 +14,18 @@
     Windows open and take the focus. Please do not type meanwhile, and do not show another QR
     code on the screen. The script deletes nothing. At the end it names the folder with its
     temporary data.
+.PARAMETER Patience
+    Waits this many times longer for everything. For slow computers.
+.PARAMETER WithLink
+    Bob pastes the link instead of reading the QR code. For computers without a visible screen.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1
 #>
-param([string]$Executable = "dist\Hermit\Hermit.exe")
+param(
+    [string]$Executable = "dist\Hermit\Hermit.exe",
+    [switch]$WithLink,
+    [double]$Patience = 1
+)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root ".venv\Scripts\python.exe"
@@ -101,16 +109,24 @@ for name in ("alice", "bob"):
     Open-Settings "bob" "Network"
     Press "bob" "Join Network" "Settings"
     [void](Wait-Control "bob" "Scan QR code on the screen" "Button" "Join Private Network")
-    # The code has to be visible beside the windows of Bob.
-    Move-Window "alice" "Invitation to*" 10 10
-    foreach ($title in "Hermit", "Settings", "Join Private Network") { Move-Window "bob" $title 900 60 }
-    [void](Set-Active "alice" "Invitation to*")
-    Start-Sleep 1
-    Press "bob" "Scan QR code on the screen" "Join Private Network"
+    if ($WithLink) {
+        Enter-Text "bob" "Invitation link" $link "Join Private Network"
+        Press "bob" "Continue" "Join Private Network"
+        $way = "the link"
+    }
+    else {
+        # The code has to be visible beside the windows of Bob.
+        Move-Window "alice" "Invitation to*" 10 10
+        foreach ($title in "Hermit", "Settings", "Join Private Network") { Move-Window "bob" $title 900 60 }
+        [void](Set-Active "alice" "Invitation to*")
+        Start-Sleep 1
+        Press "bob" "Scan QR code on the screen" "Join Private Network"
+        $way = "the QR code on the screen"
+    }
     [void](Wait-Control "bob" "Friends" "Text" "Join network?")
     Press "bob" "Join network" "Join network?"
     Wait-Restart "bob"
-    Step "Bob has read the QR code from the screen and confirmed the network"
+    Step "Bob has used $way and confirmed the network"
     Press "alice" "Done" "Invitation to*"
     Wait-Closed "alice" "Invitation to*"
     Close-Settings "alice"
@@ -145,6 +161,10 @@ for name in ("alice", "bob"):
     Step "Alice has found Bob in Discovery and written to them without typing an address"
     Select-Item "bob" "*Hello from the other side of Tor*"
     Press "bob" "Accept"
+    # Hermit does not suggest a name, because a stranger could imitate somebody.
+    Enter-Text "bob" "Name" "Alice" "Add to contacts"
+    Press "bob" "Add" "Add to contacts"
+    Wait-Closed "bob" "Add to contacts"
     Send-Text "bob" "I can hear you"
     [void](Wait-Safely "alice" "*I can hear you" 90)
     [void](Wait-Safely "bob" "*Delivered*" 90)
@@ -200,7 +220,8 @@ for log in logs:
         assert value not in text, f"{log} contains {value[:4]}..."
 '@
     Step "no log contains the invitation, the onion address, a message or an error"
-    "OK: Tor, onion network, invitation, QR code, Discovery, messages and restart work in the packaged program" | Out-Host
+    "OK: Tor, onion network, invitation, Discovery, messages and restart work in the packaged program" | Out-Host
+    if ($WithLink) { "NOT RUN: reading the QR code from the screen" | Out-Host }
     "In $script:looks checks, Hermit itself never had a connection outside of this computer" | Out-Host
 }
 catch {
