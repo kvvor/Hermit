@@ -196,8 +196,70 @@ _V2 = (
     "DELETE FROM settings WHERE key IN ('reduce_motion', 'grain_enabled', 'startup_animation')",
 )
 
+_V3 = (
+    # Users whose announcements were received, if the user wants them to be kept. Every network
+    # profile has its own database, so there is no column for the profile. Contacts, their names
+    # and blocked users are only stored in their own tables.
+    """
+    CREATE TABLE discovered_peers (
+        address        TEXT PRIMARY KEY,
+        display_name   TEXT,
+        first_seen     REAL NOT NULL,
+        last_announced REAL NOT NULL,
+        announce_count INTEGER NOT NULL DEFAULT 1,
+        hops           INTEGER,
+        interface      TEXT
+    ) WITHOUT ROWID
+    """,
+    "CREATE INDEX idx_discovered_last ON discovered_peers (last_announced)",
+    # Only filled by the host of a private network. The token itself is never stored in a
+    # readable form: "token_hash" recognises it, and "link" is encrypted by the system.
+    """
+    CREATE TABLE network_invitations (
+        id             TEXT PRIMARY KEY,
+        number         INTEGER NOT NULL UNIQUE,
+        token_hash     BLOB NOT NULL,
+        link           BLOB NOT NULL,
+        max_uses       INTEGER CHECK (max_uses > 0),
+        needs_approval INTEGER NOT NULL CHECK (needs_approval IN (0, 1)),
+        created_at     REAL NOT NULL,
+        expires_at     REAL,
+        revoked_at     REAL
+    ) WITHOUT ROWID
+    """,
+    # The people that the host lets in, bound to the key of their identity.
+    """
+    CREATE TABLE network_members (
+        address       TEXT PRIMARY KEY,
+        public_key    BLOB NOT NULL UNIQUE,
+        display_name  TEXT NOT NULL,
+        state         TEXT NOT NULL CHECK (state IN ('pending', 'active', 'denied', 'removed')),
+        invitation_id TEXT REFERENCES network_invitations (id) ON DELETE SET NULL,
+        created_at    REAL NOT NULL,
+        updated_at    REAL NOT NULL,
+        last_seen_at  REAL
+    ) WITHOUT ROWID
+    """,
+    # Who has used an invitation. The number of rows is the number of uses.
+    """
+    CREATE TABLE invitation_uses (
+        invitation_id TEXT NOT NULL REFERENCES network_invitations (id) ON DELETE CASCADE,
+        address       TEXT NOT NULL,
+        used_at       REAL NOT NULL,
+        PRIMARY KEY (invitation_id, address)
+    ) WITHOUT ROWID
+    """,
+    # Earlier versions always put the display name into announcements. Contacts of an existing
+    # profile may rely on it, so it stays there until the user changes that.
+    """
+    INSERT INTO settings (key, value)
+        SELECT 'announce_name', '1'
+        WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'lxmf_address' AND value <> '')
+    """,
+)
+
 #: Messages, contacts, groups and settings of one network profile.
-MIGRATIONS: tuple[tuple[str, ...], ...] = (_V1, _V2)
+MIGRATIONS: tuple[tuple[str, ...], ...] = (_V1, _V2, _V3)
 LATEST_VERSION = len(MIGRATIONS)
 
 _REGISTRY_V1 = (
@@ -232,8 +294,66 @@ _REGISTRY_V1 = (
     "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID",
 )
 
+_REGISTRY_V2 = (
+    # SQLite cannot change a CHECK constraint, so the table is built again. The passwords refer
+    # to it and would be deleted together with the old table. They are moved first.
+    "ALTER TABLE network_profiles RENAME TO old_profiles",
+    """
+    CREATE TABLE network_profiles (
+        id              TEXT PRIMARY KEY,
+        display_name    TEXT NOT NULL,
+        mode            TEXT NOT NULL CHECK (mode IN ('public', 'private', 'local_only')),
+        state           TEXT NOT NULL CHECK (state IN ('ready', 'joining', 'left', 'deleting')),
+        connection_type TEXT CHECK (connection_type IN
+            ('lan', 'tcp_host', 'tcp_client', 'onion_host')),
+        transport       TEXT NOT NULL DEFAULT 'direct' CHECK (transport IN ('direct', 'tor')),
+        access          TEXT NOT NULL DEFAULT 'password' CHECK (access IN ('password', 'members')),
+        network_id      TEXT,
+        host            TEXT,
+        port            INTEGER CHECK (port BETWEEN 1 AND 65535),
+        host_key        TEXT,
+        hosting_enabled INTEGER NOT NULL DEFAULT 0 CHECK (hosting_enabled IN (0, 1)),
+        is_owner        INTEGER NOT NULL DEFAULT 0 CHECK (is_owner IN (0, 1)),
+        created_at      REAL NOT NULL,
+        updated_at      REAL NOT NULL,
+        CHECK ((mode = 'private') = (connection_type IS NOT NULL)),
+        CHECK ((mode = 'private') = (network_id IS NOT NULL)),
+        -- An onion service without Tor is impossible, and local interfaces never use Tor.
+        CHECK (connection_type IS NOT 'onion_host' OR transport = 'tor'),
+        CHECK (transport = 'direct' OR
+            (mode <> 'local_only' AND connection_type IS NOT 'lan'
+                AND connection_type IS NOT 'tcp_host'))
+    ) WITHOUT ROWID
+    """,
+    """
+    INSERT INTO network_profiles (id, display_name, mode, state, connection_type, network_id,
+            host, port, hosting_enabled, is_owner, created_at, updated_at)
+        SELECT id, display_name, mode, state, connection_type, network_id,
+            host, port, hosting_enabled, is_owner, created_at, updated_at
+        FROM old_profiles
+    """,
+    # Passwords, onion keys and invitations that were not accepted yet. All of them are
+    # encrypted by the operating system. See hermit/core/credentials.py.
+    """
+    CREATE TABLE network_secrets (
+        profile_id TEXT NOT NULL REFERENCES network_profiles (id) ON DELETE CASCADE,
+        kind       TEXT NOT NULL CHECK (kind IN ('password', 'onion_key', 'invitation')),
+        protection TEXT NOT NULL,
+        data       BLOB NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (profile_id, kind)
+    ) WITHOUT ROWID
+    """,
+    """
+    INSERT INTO network_secrets (profile_id, kind, protection, data, updated_at)
+        SELECT profile_id, 'password', protection, data, updated_at FROM network_credentials
+    """,
+    "DROP TABLE network_credentials",
+    "DROP TABLE old_profiles",
+)
+
 #: The network profiles of this installation.
-REGISTRY_MIGRATIONS: tuple[tuple[str, ...], ...] = (_REGISTRY_V1,)
+REGISTRY_MIGRATIONS: tuple[tuple[str, ...], ...] = (_REGISTRY_V1, _REGISTRY_V2)
 
 
 def migrate(

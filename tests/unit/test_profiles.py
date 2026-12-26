@@ -112,7 +112,7 @@ def test_failed_creation_leaves_nothing_behind(profiles, paths, monkeypatch):
         raise CredentialError("Windows refused it.")
 
     # The identity and the database of the new profile exist at this point.
-    monkeypatch.setattr(credentials.CredentialStore, "save", fail)
+    monkeypatch.setattr(credentials.CredentialStore, "save_secret", fail)
     with pytest.raises(CredentialError):
         create(profiles)
     assert len(profiles.all()) == 1
@@ -161,8 +161,8 @@ def test_password_of_another_profile_or_user_cannot_be_used(profiles, monkeypatc
     first, second = create(profiles), create(profiles, password=PASSWORD + "-2")
     with profiles._database.transaction():
         profiles._database.execute(
-            "UPDATE network_credentials SET data = "
-            "(SELECT data FROM network_credentials WHERE profile_id = ?) WHERE profile_id = ?",
+            "UPDATE network_secrets SET data = "
+            "(SELECT data FROM network_secrets WHERE profile_id = ?) WHERE profile_id = ?",
             (first.id, second.id),
         )
     with pytest.raises(CredentialError, match="another Windows user"):
@@ -300,7 +300,7 @@ def test_network_is_not_started_without_a_password(open_app, left):
     if left:
         app.profiles.leave(profile.id)
     else:
-        app.profiles._credentials.delete(profile.id)
+        app.profiles._credentials.delete_all(profile.id)
     app = open_app()
     assert app.network_configs == []
     status = app.network_status

@@ -7,14 +7,22 @@ import pytest
 import legacy
 from fakes import ALICE, BOB, OfflineApplication
 from hermit.config.paths import AppPaths
-from hermit.config.settings import MessagePolicy
+from hermit.config.settings import MessagePolicy, SettingsService
 from hermit.core.errors import StorageError
 from hermit.models.contact import ContactState
 from hermit.models.message import DeliveryStatus
-from hermit.models.network_profile import PUBLIC_PROFILE_ID, NetworkMode
+from hermit.models.network_profile import (
+    PUBLIC_PROFILE_ID,
+    AccessMode,
+    ConnectionType,
+    NetworkMode,
+    ProfileState,
+    Transport,
+)
 from hermit.storage import migrations
 from hermit.storage.database import Database, backup_file
-from hermit.storage.repositories import ContactRepository, MessageRepository
+from hermit.storage.profile_registry import CredentialRepository, ProfileRepository
+from hermit.storage.repositories import ContactRepository, MessageRepository, SettingsRepository
 
 
 def dump(file) -> dict[str, list]:
@@ -167,3 +175,123 @@ def test_new_installation_starts_with_everything_private(tmp_path, qapp):
     assert not (settings.auto_announce or settings.announce_notice or settings.send_read_receipts)
     assert not settings.tcp_enabled
     app.close()
+
+
+# --- From 0.2 to 0.3 ------------------------------------------------------------------------------
+
+
+def registry_of_version_1(file) -> None:
+    """The list of networks as Hermit 0.2 has written it."""
+    raw = sqlite3.connect(file)
+    raw.execute("PRAGMA foreign_keys = ON")
+    for statement in migrations.REGISTRY_MIGRATIONS[0]:
+        raw.execute(statement)
+    raw.execute("PRAGMA user_version = 1")
+    raw.executemany(
+        "INSERT INTO network_profiles VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            ("public", "Public", "public", "ready", None, None, None, None, 0, 0, 1.0, 2.0),
+            ("a1", "Home", "private", "ready", "lan", "home-1", None, None, 0, 1, 3.0, 4.0),
+            ("b2", "Host", "private", "ready", "tcp_host", "h-1", None, 4242, 1, 1, 5.0, 6.0),
+            ("c3", "Guest", "private", "left", "tcp_client", "g-1", "h.example.org", 4243, 0, 0,
+             7.0, 8.0),
+        ],
+    )  # fmt: skip
+    raw.executemany(
+        "INSERT INTO network_credentials VALUES (?, 'dpapi', ?, 9.0)",
+        [("a1", b"secret of a1"), ("b2", b"secret of b2")],
+    )
+    raw.execute("INSERT INTO settings VALUES ('reduce_motion', '1')")
+    raw.commit()
+    raw.close()
+
+
+def test_networks_and_their_passwords_survive_the_new_registry(tmp_path):
+    file = tmp_path / "profiles.db"
+    registry_of_version_1(file)
+    database = Database(file, migrations.REGISTRY_MIGRATIONS)
+    profiles = {profile.id: profile for profile in ProfileRepository(database).all()}
+    assert list(profiles) == ["public", "a1", "b2", "c3"]
+    for profile in profiles.values():
+        assert (profile.transport, profile.access) == (Transport.DIRECT, AccessMode.PASSWORD)
+        assert profile.host_key is None
+    host, guest = profiles["b2"], profiles["c3"]
+    assert (host.connection, host.port, host.hosting_enabled, host.is_owner) == (
+        ConnectionType.TCP_HOST, 4242, True, True,
+    )  # fmt: skip
+    assert (guest.host, guest.port, guest.state) == ("h.example.org", 4243, ProfileState.LEFT)
+    assert (guest.created_at, guest.updated_at) == (7.0, 8.0)
+    secrets = CredentialRepository(database)
+    assert secrets.get("a1", "password") == ("dpapi", b"secret of a1")
+    assert secrets.get("b2", "password") == ("dpapi", b"secret of b2")
+    assert database.query("PRAGMA foreign_key_check") == []
+    assert database.query_one("SELECT value FROM settings")["value"] == "1"
+    # Secrets still disappear together with their network.
+    ProfileRepository(database).remove("a1")
+    assert secrets.get("a1", "password") is None
+    database.close()
+    assert backup_file(file, 1).exists()
+
+
+@pytest.mark.parametrize("position", range(8))
+def test_interrupted_change_of_the_registry_loses_no_network(tmp_path, monkeypatch, position):
+    file = tmp_path / "profiles.db"
+    registry_of_version_1(file)
+    statements = list(migrations.REGISTRY_MIGRATIONS[1])
+    statements.insert(position, "THIS IS NOT SQL")
+    with pytest.raises(StorageError, match="Nothing was changed"):
+        Database(file, (migrations.REGISTRY_MIGRATIONS[0], tuple(statements)))
+    database = Database(file, migrations.REGISTRY_MIGRATIONS)
+    assert len(ProfileRepository(database).all()) == 4
+    assert CredentialRepository(database).get("b2", "password")[1] == b"secret of b2"
+    database.close()
+
+
+@pytest.mark.parametrize(
+    ("mode", "connection", "transport"),
+    [
+        ("private", "onion_host", "direct"),
+        ("private", "lan", "tor"),
+        ("private", "tcp_host", "tor"),
+        ("local_only", None, "tor"),
+    ],
+)
+def test_registry_refuses_impossible_combinations(tmp_path, mode, connection, transport):
+    database = Database(tmp_path / "profiles.db", migrations.REGISTRY_MIGRATIONS)
+    with pytest.raises(sqlite3.IntegrityError):
+        database.execute(
+            "INSERT INTO network_profiles (id, display_name, mode, state, connection_type, "
+            "transport, network_id, created_at, updated_at) "
+            "VALUES ('x', 'x', ?, 'ready', ?, ?, ?, 1, 1)",
+            (mode, connection, transport, "x-1" if mode == "private" else None),
+        )
+    database.close()
+
+
+def test_profile_of_0_2_keeps_its_data_and_its_visible_name(tmp_path):
+    file = tmp_path / "hermit.db"
+    legacy.create_database(file, {"lxmf_address": "ab" * 16})
+    old = sqlite3.connect(file)
+    for statement in migrations.MIGRATIONS[1]:
+        old.execute(statement)
+    old.execute("PRAGMA user_version = 2")
+    old.commit()
+    old.close()
+    before = dump(file)
+    database = Database(file)
+    settings = SettingsService(SettingsRepository(database)).current
+    # Contacts have always seen the name of this profile, so nothing changes silently.
+    assert settings.announce_name
+    assert settings.discovery_enabled and not settings.discovery_history
+    for table in ("discovered_peers", "network_invitations", "network_members"):
+        assert database.query(f"SELECT * FROM {table}") == []  # noqa: S608
+    database.close()
+    after = dump(file)
+    assert after["messages"] == before["messages"] and after["contacts"] == before["contacts"]
+    assert dump(backup_file(file, 2)) == before
+
+
+def test_new_profile_does_not_announce_its_name(tmp_path):
+    database = Database(tmp_path / "new.db")
+    assert not SettingsService(SettingsRepository(database)).current.announce_name
+    database.close()

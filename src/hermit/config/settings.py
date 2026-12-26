@@ -8,8 +8,12 @@ import threading
 from dataclasses import dataclass, fields, replace
 from enum import StrEnum
 
+from hermit.core.errors import ValidationError
+from hermit.models.discovery import Retention
 from hermit.models.network_profile import PUBLIC_PROFILE_ID
 from hermit.storage.repositories import SettingsRepository
+
+MIN_DISCOVERY_LIMIT, MAX_DISCOVERY_LIMIT = 100, 10_000
 
 
 class MessagePolicy(StrEnum):
@@ -40,10 +44,19 @@ class Settings:
     last_announced_at: float = 0.0
     #: Tell the user of an existing profile once that announcements can be switched off.
     announce_notice: bool = False
+    #: Put the display name into announcements, not only the address.
+    announce_name: bool = False
     #: The user does not want to be reminded that the address was not announced yet.
     announce_hint_hidden: bool = False
     message_policy: MessagePolicy = MessagePolicy.REQUESTS
     send_read_receipts: bool = False
+    #: Show the users whose announcements were received.
+    discovery_enabled: bool = True
+    #: Keep them after the end of the program.
+    discovery_history: bool = False
+    discovery_retention: Retention = Retention.DAY
+    discovery_limit: int = 1000
+    discovery_hide_blocked: bool = True
     #: Largest group that this profile creates, including the owner. Every message is sent to
     #: every member separately, so large groups are slow. There is no control for it.
     max_group_members: int = 32
@@ -114,7 +127,13 @@ class SettingsService(_Store[Settings]):
                 tcp_host=validate_host(updated.tcp_host),
                 tcp_port=validate_port(updated.tcp_port),
             )
-        return replace(updated, message_policy=MessagePolicy(updated.message_policy))
+        if not MIN_DISCOVERY_LIMIT <= updated.discovery_limit <= MAX_DISCOVERY_LIMIT:
+            raise ValidationError("This number of discovered users is not possible.")
+        return replace(
+            updated,
+            message_policy=MessagePolicy(updated.message_policy),
+            discovery_retention=Retention(updated.discovery_retention),
+        )
 
 
 class PreferencesService(_Store[Preferences]):
