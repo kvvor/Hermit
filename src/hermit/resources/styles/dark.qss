@@ -114,11 +114,13 @@ QPushButton[variant="tab"]:checked { background: @selected; color: @text; }
 QPushButton[variant="tab"]:focus { border-color: @border_focus; }
 
 QWidget#status:hover, QWidget#status:focus { background: @hover; border-radius: 6px; }
-QFrame#update { background: @selected; border: 1px solid @accent_muted; border-radius: 8px; }
-QFrame#update:hover { background: @pressed; }
-QFrame#update:focus { border-color: @accent; }
-QFrame#update[quiet="true"] { background: transparent; border-color: @border; }
-QFrame#update[quiet="true"]:hover { background: @hover; }
+QPushButton#update {
+    background: @selected; border: 1px solid @accent_muted; border-radius: 8px; padding: 0;
+}
+QPushButton#update:hover { background: @pressed; }
+QPushButton#update:focus { border-color: @accent; }
+QPushButton#update[quiet="true"] { background: transparent; border-color: @border; }
+QPushButton#update[quiet="true"]:hover { background: @hover; }
 QFrame#panel { background: @surface_elevated; border: 1px solid @border; border-radius: 8px; }
 QFrame#warning { background: @surface; border: 1px solid @connecting; border-radius: 8px; }
 QProgressBar {
