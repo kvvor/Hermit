@@ -30,7 +30,8 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $python = Join-Path $root ".venv\Scripts\python.exe"
 $Executable = (Resolve-Path $Executable).Path
-$torProgram = Join-Path (Split-Path -Parent $Executable) "tor\tor.exe"
+$version = (Get-Item $Executable).VersionInfo.ProductVersion
+$torProgram = Join-Path (Split-Path -Parent $Executable) "app-$version\tor\tor.exe"
 $data = Join-Path ([IO.Path]::GetTempPath()) ("hermit-packaged-tor-" + [guid]::NewGuid().ToString("N"))
 . (Join-Path $PSScriptRoot "desktop_control.ps1")
 
@@ -165,10 +166,12 @@ for name in ("alice", "bob"):
     Enter-Text "bob" "Name" "Alice" "Add to contacts"
     Press "bob" "Add" "Add to contacts"
     Wait-Closed "bob" "Add to contacts"
+    Start-Reply "bob" "Received, *: Hello from the other side of Tor"
     Send-Text "bob" "I can hear you"
     [void](Wait-Safely "alice" "*I can hear you" 90)
+    [void](Wait-Safely "alice" "You Hello from the other side of Tor")
     [void](Wait-Safely "bob" "*Delivered*" 90)
-    Step "Bob has answered"
+    Step "Bob has replied to this message"
 
     # Nothing may be sent directly while Tor is missing, and Hermit has to recover by itself.
     Stop-Process -Id $alicesTor.ProcessId -Force
@@ -204,7 +207,8 @@ for name in ("alice", "bob"):
     # Bob is no contact of Alice. Hermit shows the address then, and no name from the network.
     Select-Item "alice" "*Still there[?]*"
     [void](Wait-Control "alice" "*I can hear you")
-    Step "after a restart the address, the access and the messages are the same"
+    [void](Wait-Control "alice" "You Hello from the other side of Tor")
+    Step "after a restart the address, the access, the messages and the reply are the same"
     Stop-Hermit "alice"
     Stop-Hermit "bob"
 

@@ -4,10 +4,12 @@ Nothing here is promised, and none of it is part of the current version.
 
 ## Before a first public release
 
+- Signing keys of the owner, a public place for the releases, and the first update from GitHub that an existing copy has
+  installed (see [RELEASE_PROCESS.md](RELEASE_PROCESS.md))
 - Tests with two computers on a local network and over the Internet (see TESTING.md)
 - Interoperability tests with Sideband and MeshChatX
 - Decision about the licence
-- Signed Windows build
+- Windows build with an Authenticode signature
 - Export and import of the identity with a password, to move to another computer
 
 ## Next steps
@@ -24,5 +26,5 @@ Nothing here is promised, and none of it is part of the current version.
 
 ## Later
 
-- Linux and macOS packages
+- Linux and macOS packages, also with updates
 - Attachments
