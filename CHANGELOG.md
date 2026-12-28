@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.3.1-alpha.1 — 2026-12-28
+
+### Added
+
+- Updates: Hermit looks for new versions on GitHub, shows what is new, and installs them after your confirmation.
+  A button in the sidebar appears when there is one, and stays until it is installed or skipped
+- Every update is verified before it is installed: a signature of the developer with [The Update Framework](https://theupdateframework.io),
+  size, SHA-256, version and platform. Older, changed or unsigned versions are refused, also if GitHub itself was attacked
+- A separate helper installs the version while Hermit is closed. If the new version does not start properly, the previous
+  one comes back with its data. An interrupted update is continued or undone at the next start
+- **Settings**, **Updates**: automatic checks and their frequency, automatic downloads, notifications, the channels
+  Stable, Beta and Alpha, and a list of all versions
+- Update connections follow the active network. With Tor they only go through Tor. Local networks never look for
+  updates, and private networks only do it with your permission
+- Replies to a single message in conversations and groups, with a quotation above the text. A click on the quotation
+  leads to the original, and a button leads back
+- Replies wait like other messages while there is no connection, and keep their original
+- Drafts are kept for each conversation, together with the message that they answer
+
+### Changed
+
+- The folder of Hermit has another structure. The files of a version, including Tor, are in one folder with its number,
+  for example `app-0.3.1-alpha.1`
+- Before anything is sent to GitHub, Hermit explains it once in the sidebar. Automatic checks begin after that
+- The databases are converted at the first start. Copies of the old ones are kept and never deleted by Hermit
+
+### Fixed
+
+- Starting and stopping Tor at the same moment could leave a connection that never became ready
+- Hermit could stop reacting when a long conversation was scrolled while messages arrived
+
+### Known limitations
+
+- Version 0.3.0 cannot update itself. Unpack this version once by hand. Your data are used again
+- Updates only work in versions that contain the key of the developer. **Settings**, **Updates** says whether yours does
+- Other LXMF programs that do not know replies show the quotation as normal text above the answer
+- The program has no signature of Windows, so Windows may warn before the first start
+
 ## 0.3.0-alpha.1 — 2026-12-26
 
 ### Added

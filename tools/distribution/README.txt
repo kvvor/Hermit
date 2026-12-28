@@ -1,4 +1,4 @@
-Hermit 0.3.0-alpha.1 for Windows 10 and 11 (64 bit)
+Hermit 0.3.1-alpha.1 for Windows 10 and 11 (64 bit)
 ===================================================
 
 EXPERIMENTAL. This is an alpha version for tests with people you know. Nobody
@@ -12,7 +12,19 @@ Start
      Compare the SHA-256 of the archive with the one you were given first.
 
 Move or copy the folder "Hermit" only as a whole. Hermit.exe does not work
-without the folders "_internal" and "tor".
+without the folder "app-0.3.1-alpha.1". It contains the libraries and Tor.
+
+Updates
+  Hermit can look for new versions on GitHub and install them. It explains this
+  once before the first connection. See "Settings", "Updates".
+
+  Every version is verified with the key of the developer. During an update,
+  Hermit closes for a moment. If the new version does not start, the previous
+  one comes back by itself.
+
+  Was the computer switched off during an update? Start Hermit.exe. If it does
+  not start, start HermitUpdater.exe in the same folder. It restores the
+  previous version. Your messages are stored elsewhere and stay as they are.
 
 Your data
   Identities, contacts and messages are in  %LOCALAPPDATA%\Hermit  and not in
@@ -30,7 +42,8 @@ Tor
   provider can see that you use Tor.
 
 Files
-  Hermit_0.3.0_Test_Guide_RU.txt   how to test this version (Russian)
+  Hermit_0.3.1_User_Guide_RU.txt   how to use this version (Russian)
+  HermitUpdater.exe                installs updates, started by Hermit
   CHANGELOG.md                     what is new, and known limitations
   SECURITY.md                      what Hermit protects and what it does not
   THIRD_PARTY_NOTICES.txt          components of other projects

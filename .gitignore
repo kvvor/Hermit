@@ -67,3 +67,8 @@ credentials/
 
 # Release archives
 /releases/
+
+# Updates: signing keys (they belong outside of the project anyway), and files of the updater
+Hermit-Signing-Keys/
+update-metadata/
+.hermit-update/

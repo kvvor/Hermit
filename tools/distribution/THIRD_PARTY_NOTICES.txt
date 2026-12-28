@@ -3,7 +3,8 @@ Components of other projects in this distribution of Hermit
 
 Hermit itself has no public licence yet. All rights are reserved until its
 owner decides otherwise. The components below keep their own licences. The
-texts are in the named files, relative to the folder of Hermit.exe.
+texts are in the named files, relative to the folder app-<version> beside
+Hermit.exe.
 
 Tor 0.4.9.18, from the Tor Expert Bundle 16.0.4 (tor/tor.exe, geoip, geoip6)
   Copyright The Tor Project, Inc. and others. BSD 3-clause licence.
@@ -19,28 +20,43 @@ Tor 0.4.9.18, from the Tor Expert Bundle 16.0.4 (tor/tor.exe, geoip, geoip6)
 
 Reticulum (RNS) 1.6.2 and LXMF 1.3.2
   Copyright Mark Qvist. Reticulum License, which restricts the field of use.
-  Text at the beginning of _internal/RNS/__init__.py and
-  _internal/LXMF/__init__.py.
+  Text at the beginning of RNS/__init__.py and
+  LXMF/__init__.py.
   https://reticulum.network/
 
 Qt 6.12.1, Qt for Python (PySide6 Essentials, Shiboken6)
   Copyright The Qt Company Ltd. and others. Used under the LGPL version 3.
-  The libraries are separate files in _internal/PySide6 and can be replaced.
-  _internal/pyside6_essentials-6.12.1.dist-info
+  The libraries are separate files in PySide6 and can be replaced.
+  pyside6_essentials-6.12.1.dist-info
   https://doc.qt.io/qtforpython/  https://code.qt.io/
 
 python-socks 3.2.2        Apache License 2.0
-  _internal/python_socks-3.2.2.dist-info/licenses
+  python_socks-3.2.2.dist-info/licenses
 zxing-cpp 3.2.2           Apache License 2.0
-  _internal/zxing_cpp-3.2.2.dist-info/licenses
+  zxing_cpp-3.2.2.dist-info/licenses
 cryptography 51.0.1       Apache License 2.0 or BSD 3-clause
-  _internal/cryptography-51.0.1.dist-info/licenses (contains OpenSSL)
+  cryptography-51.0.1.dist-info/licenses (contains OpenSSL)
 cffi 2.1.1                MIT-0
-  _internal/cffi-2.1.1.dist-info/licenses
+  cffi-2.1.1.dist-info/licenses
 pyserial 3.5              BSD 3-clause
-  _internal/pyserial-3.5.dist-info
+  pyserial-3.5.dist-info
 platformdirs 4.16.0       MIT
-  _internal/platformdirs-4.16.0.dist-info/licenses
+  platformdirs-4.16.0.dist-info/licenses
+python-tuf 7.0.1          Apache License 2.0 or MIT
+  tuf-7.0.1.dist-info/licenses
+securesystemslib 1.6.0    MIT
+  securesystemslib-1.6.0.dist-info/licenses
+urllib3 2.8.1             MIT
+  urllib3-2.8.1.dist-info/licenses
+semver 3.2.2              BSD 3-clause
+  semver-3.2.2.dist-info/licenses
+certifi 2026.11.20        Mozilla Public License 2.0
+  certifi/cacert.pem is an unchanged list of public certificate authorities
+  certifi-2026.11.20.dist-info/licenses
+  https://github.com/certifi/python-certifi
+
+HermitUpdater.exe is one single file. It contains Python, cryptography, cffi,
+python-tuf, securesystemslib, urllib3 and semver from this list.
 
 Python 3.12               Python Software Foundation License
   https://docs.python.org/3.12/license.html
