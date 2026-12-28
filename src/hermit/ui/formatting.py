@@ -23,6 +23,14 @@ def day(timestamp: float, today: date | None = None) -> str:
     return QLocale.system().toString(QDate(value.year, value.month, value.day), _SHORT)
 
 
+def iso_day(text: str) -> str:
+    """The day of a time like ``2026-12-28T12:00:00Z``. Empty if it is not readable."""
+    try:
+        return day(datetime.fromisoformat(text).timestamp())
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
 def list_time(timestamp: float, today: date | None = None) -> str:
     """Time for messages of today, otherwise the day."""
     text = day(timestamp, today)

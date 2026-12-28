@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -185,6 +185,14 @@ def ask_after_error(title: str, text: str, question: str, action: str) -> bool:
     box.setEscapeButton(close)
     box.exec()
     return box.clickedButton() is chosen
+
+
+def show_for_a_moment(title: str, text: str, milliseconds: int) -> None:
+    """Show a message that closes by itself."""
+    box = _error_box(None, title, text)
+    box.setIcon(QMessageBox.Icon.Information)
+    QTimer.singleShot(milliseconds, box, box.accept)
+    box.exec()
 
 
 def _error_box(parent: QWidget | None, title: str, text: str) -> QMessageBox:

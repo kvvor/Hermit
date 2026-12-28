@@ -61,6 +61,7 @@ def test_sections_are_in_the_expected_order():
         "Network",
         "Privacy",
         "Appearance",
+        "Updates",
         "About",
     ]
 

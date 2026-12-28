@@ -24,6 +24,15 @@ from hermit.models.network_profile import (
     is_onion_name,
 )
 from hermit.models.tor import OnionState, OnionStatus, TorState, TorStatus
+from hermit.models.update import (
+    Channel,
+    CheckInterval,
+    Obstacle,
+    Progress,
+    UpdateCheck,
+    UpdateState,
+    UpdateStatus,
+)
 
 # General
 CANCEL = "Cancel"
@@ -398,6 +407,141 @@ REFUSED_TITLE = "You cannot use this network"
 USE_ANOTHER_INVITATION = "Use another invitation"
 REVIEW_REQUESTS = "Review"
 
+# Updates
+UPDATE_AVAILABLE = "Update available"
+UPDATE_DOWNLOADING = "Downloading update"
+UPDATE_VERIFYING = "Verifying update"
+UPDATE_READY = "Ready to install"
+UPDATE_PREPARING = "Preparing the update"
+UPDATE_CLOSING = "Hermit closes and starts again"
+UPDATE_FAILED = "Update not installed"
+UPDATE_RUNNING_TITLE = "Hermit is being updated"
+UPDATE_UNDONE = "Hermit {version} was not installed"
+UPDATE_INSTALLED = "Hermit was updated to version {version}."
+UPDATE_INTRO = "A new version of Hermit is available."
+VERSION = "Version {version}"
+CURRENT_VERSION = "Current version"
+NEW_VERSION = "New version"
+DOWNLOAD_SIZE = "Download size"
+CHANNEL = "Channel"
+PUBLISHED_ON = "Published"
+WHATS_NEW = "What's new"
+NO_NOTES = "The developer has not described this version."
+FULL_NOTES = "View full release notes"
+RELEASE_HISTORY = "Release history"
+VIEW_HISTORY = "View release history"
+NO_HISTORY = "Hermit has not received a list of versions yet. Check for updates first."
+HISTORY_HINT = "All versions that the developer has signed, and what is new in them."
+UPDATE_NOW = "Update now"
+REMIND_LATER = "Remind me later"
+SKIP_VERSION = "Skip this version"
+CANCEL_DOWNLOAD = "Cancel download"
+RESTART_AND_UPDATE = "Restart and update"
+TRY_AGAIN = "Try again"
+DOWNLOAD_SPEED = "Download speed"
+REMAINING_TIME = "Remaining time"
+UPDATE_CHECKS = {
+    UpdateCheck.DOWNLOADED: "Download completed",
+    UpdateCheck.SIZE: "File size verified",
+    UpdateCheck.SIGNATURE: "Digital signature verified",
+    UpdateCheck.INTEGRITY: "Integrity verified",
+    UpdateCheck.PLATFORM: "Platform compatibility verified",
+}
+INSTALL_HINT = (
+    "Hermit closes, installs the new version and starts again. Your identity, contacts, messages "
+    "and networks stay as they are. If the new version does not start, Hermit goes back to this "
+    "one."
+)
+PREPARING_HINT = (
+    "The new version is checked again and unpacked. Hermit closes by itself as soon as that is "
+    "done."
+)
+INSTALL_FROM_SOURCE = "This copy of Hermit runs from its source code. Update it with Git."
+WAITS_FOR_TOR = "Waiting for Tor. Hermit does not use a direct connection instead."
+UPDATE_VIA_TOR = "The update is downloaded through Tor."
+UPDATE_VIA_DIRECT = "The update comes from GitHub, which sees the IP address of this computer."
+UNTRUSTED_UPDATE = "Do not install this file from another place either."
+DATA_SET_ASIDE = (
+    "The new version had already converted your database, so Hermit continues with the copy that "
+    "was made before. The converted file was kept:"
+)
+
+UPDATE_NOTICE = {
+    Transport.DIRECT: (
+        "Hermit looks for new versions on GitHub from time to time. GitHub then sees the IP "
+        "address of this computer, but nothing about you or your messages."
+    ),
+    Transport.TOR: (
+        "Hermit looks for new versions on GitHub from time to time. That goes through Tor, so "
+        "GitHub does not see your IP address."
+    ),
+}
+OK = "OK"
+UPDATE_SETTINGS = "Settings"
+
+CHECK_FOR_UPDATES = "Check for updates"
+SHOW_UPDATE = "Show update"
+UPDATE_PREFERENCES = "Update preferences"
+AUTOMATIC_CHECKS = "Automatically check for updates"
+AUTOMATIC_DOWNLOAD = "Automatically download updates"
+AUTOMATIC_DOWNLOAD_HINT = "Hermit never installs an update without your confirmation."
+NOTIFY_UPDATES = "Notify when a new version is available"
+UPDATE_CHANNEL = "Update channel"
+CHANNELS = {Channel.STABLE: "Stable", Channel.BETA: "Beta", Channel.ALPHA: "Alpha"}
+CHANNEL_HINTS = {
+    Channel.STABLE: "Receive officially released versions.",
+    Channel.BETA: "Receive stable releases, release candidates and beta versions.",
+    Channel.ALPHA: "Receive all available development releases.",
+}
+NO_DOWNGRADE = "Another channel never replaces your version with an older one."
+CHECK_FREQUENCY = "Check frequency"
+CHECK_INTERVALS = {
+    CheckInterval.START: "On application startup",
+    CheckInterval.HOURS_6: "Every 6 hours",
+    CheckInterval.HOURS_12: "Every 12 hours",
+    CheckInterval.DAY: "Every 24 hours",
+    CheckInterval.WEEK: "Every 7 days",
+    CheckInterval.MANUAL: "Manual only",
+}
+NETWORK_PRIVACY = "Network privacy"
+UPDATE_CONNECTION = "Update connection"
+FOLLOWS_POLICY = "Follows the active network"
+CURRENT_TRANSPORT = "Current transport"
+UPDATE_PRIVACY = {
+    Transport.DIRECT: (
+        "GitHub and its delivery servers see the IP address of this computer when Hermit looks "
+        "for a new version or downloads it. They do not learn your name, address, contacts, "
+        "networks or messages."
+    ),
+    Transport.TOR: (
+        "GitHub sees the address of a Tor exit and not the one of this computer. If Tor is not "
+        "available, Hermit waits. It never looks for updates over a direct connection instead."
+    ),
+}
+ALLOW_UPDATES = "Allow connections to GitHub from this private network"
+ALLOW_UPDATES_HINT = (
+    "A private network normally only connects to its own host. With this permission, Hermit also "
+    "connects to GitHub to look for new versions."
+)
+OBSTACLES = {
+    Obstacle.NOT_SET_UP: (
+        "This build cannot update itself. It does not contain the key of the developer, so Hermit "
+        "could not verify a new version."
+    ),
+    Obstacle.LOCAL_ONLY: (
+        "This network never connects to the Internet, so Hermit does not look for updates here. "
+        "Open another network to do that."
+    ),
+    Obstacle.NEEDS_CONSENT: (
+        "Hermit does not connect to GitHub from a private network, unless you allow it below."
+    ),
+}
+LAST_CHECK = "Last successful check"
+NEVER_CHECKED = "Hermit has not looked for updates yet."
+UP_TO_DATE = "Your version is the newest one in the channel “{channel}”."
+CHECKING_FOR_UPDATES = "Looking for updates…"
+CHECK_FAILED = "Hermit could not look for updates."
+
 
 def pending_text(count: int) -> str:
     if count == 1:
@@ -410,6 +554,7 @@ SECTION_PROFILE = "Profile"
 SECTION_NETWORK = "Network"
 SECTION_PRIVACY = "Privacy"
 SECTION_APPEARANCE = "Appearance"
+SECTION_UPDATES = "Updates"
 SECTION_ABOUT = "About"
 DISPLAY_NAME = "Display name"
 DISPLAY_NAME_HINT = (
@@ -1295,3 +1440,59 @@ def quarantine_text(count: int) -> str:
     if count == 1:
         return "1 message is held back until its sender is verified"
     return f"{count} messages are held back until their senders are verified"
+
+
+def megabytes(size: int) -> str:
+    return f"{size / 1_000_000:.1f} MB"
+
+
+def download_text(progress: Progress) -> str:
+    return f"{megabytes(progress.done)} of {megabytes(progress.total)}"
+
+
+def speed_text(progress: Progress) -> str:
+    """Only what was really measured."""
+    if progress.speed is None or progress.remaining is None:
+        return ""
+    if progress.speed >= 100_000:
+        speed = f"{progress.speed / 1_000_000:.1f} MB/s"
+    else:
+        speed = f"{progress.speed / 1000:.0f} KB/s"
+    seconds = int(progress.remaining) + 1
+    if seconds < 60:
+        remaining = _count(seconds, "second")
+    elif seconds < 3600:
+        remaining = _count(seconds // 60 + 1, "minute")
+    else:
+        remaining = "more than an hour"
+    return f"{speed} · {remaining} left"
+
+
+def percent(progress: Progress | None) -> int:
+    return 100 * progress.done // progress.total if progress is not None and progress.total else 0
+
+
+def update_headline(status: UpdateStatus) -> str:
+    return {
+        UpdateState.DOWNLOADING: UPDATE_DOWNLOADING,
+        UpdateState.VERIFYING: UPDATE_VERIFYING,
+        UpdateState.READY: UPDATE_READY,
+        UpdateState.PREPARING: UPDATE_PREPARING,
+        UpdateState.WAITING: UPDATE_CLOSING,
+        UpdateState.FAILED: UPDATE_FAILED,
+    }.get(status.state, UPDATE_AVAILABLE)
+
+
+def update_state_text(status: UpdateStatus, channel: Channel) -> str:
+    """The state of the search for updates in one or two sentences."""
+    if status.obstacle is not None:
+        return OBSTACLES[status.obstacle]
+    if status.state is UpdateState.CHECKING:
+        return WAITS_FOR_TOR if status.waits_for_tor else CHECKING_FOR_UPDATES
+    if status.check_error is not None:
+        return f"{CHECK_FAILED} {status.check_error}"
+    if status.release is not None:
+        return f"{update_headline(status)}: {VERSION.format(version=status.release.version)}"
+    if not status.last_success:
+        return NEVER_CHECKED
+    return UP_TO_DATE.format(channel=CHANNELS[channel])

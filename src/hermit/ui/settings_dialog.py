@@ -1,4 +1,4 @@
-"""Settings: profile, network, privacy, appearance and information about the application."""
+"""Settings: profile, network, privacy, appearance, updates and information about Hermit."""
 
 import PySide6
 from PySide6.QtCore import QSize, Qt, QUrl, Signal
@@ -20,6 +20,7 @@ from hermit import APP_NAME, DISPLAY_VERSION
 from hermit.application import HermitApplication, component_versions
 from hermit.core.errors import HermitError
 from hermit.models.network import NetworkStatus
+from hermit.models.update import UpdateStatus
 from hermit.ui import icons, strings
 from hermit.ui.appearance import Appearance
 from hermit.ui.components.atmosphere import GrainSurface
@@ -28,20 +29,24 @@ from hermit.ui.components.widgets import CopyAddressButton, LogoLabel, label, pu
 from hermit.ui.network_page import NetworkPage
 from hermit.ui.privacy_page import PrivacyPage
 from hermit.ui.theme import COLORS
+from hermit.ui.updates_page import UpdatesPage
 from hermit.utils.validation import MAX_NAME_LENGTH
 
-PROFILE, NETWORK, PRIVACY, APPEARANCE, ABOUT = range(5)
+PROFILE, NETWORK, PRIVACY, APPEARANCE, UPDATES, ABOUT = range(6)
 _SECTIONS = (
     (strings.SECTION_PROFILE, "user"),
     (strings.SECTION_NETWORK, "network"),
     (strings.SECTION_PRIVACY, "privacy"),
     (strings.SECTION_APPEARANCE, "appearance"),
+    (strings.SECTION_UPDATES, "update"),
     (strings.SECTION_ABOUT, "info"),
 )
 
 
 class SettingsDialog(QDialog):
     restart_requested = Signal()
+    #: The user wants to see the new version of Hermit.
+    update_requested = Signal()
 
     def __init__(
         self, parent: QWidget | None, app: HermitApplication, appearance: Appearance
@@ -84,12 +89,15 @@ class SettingsDialog(QDialog):
         self.network.restart_requested.connect(self.restart_requested)
         self.privacy = PrivacyPage(app)
         self.privacy.network_settings_requested.connect(lambda: self.show_page(NETWORK))
+        self.updates = UpdatesPage(app)
+        self.updates.update_requested.connect(self.update_requested)
         self.network.auto_announce_checkbox.toggled.connect(self.privacy.refresh)
         for page in (
             self._profile_page(),
             self.network,
             self.privacy,
             self._appearance_page(),
+            self.updates,
             self._about_page(),
         ):
             area = scrollable()
@@ -101,6 +109,9 @@ class SettingsDialog(QDialog):
 
     def set_status(self, status: NetworkStatus) -> None:
         self.network.set_status(status)
+
+    def set_update_status(self, status: UpdateStatus) -> None:
+        self.updates.set_status(status)
 
     def show_page(self, section: int) -> None:
         self.sections.setCurrentRow(section)

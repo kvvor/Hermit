@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from hermit import APP_NAME
+from hermit import APP_NAME, DISPLAY_VERSION
 from hermit.application import HermitApplication
 from hermit.core.errors import HermitError
 from hermit.core.events import (
@@ -36,10 +36,12 @@ from hermit.core.events import (
     NetworkJoined,
     NetworkStatusChanged,
     QuarantineChanged,
+    UpdateStatusChanged,
 )
 from hermit.models.group import Group, GroupState, group_id_of
 from hermit.models.network import NetworkStatus, TcpState
 from hermit.models.network_profile import NetworkMode, NetworkProfile
+from hermit.models.update import UpdateState, UpdateStatus
 from hermit.ui import icons, strings
 from hermit.ui.access_dialogs import AccessDialog, ImportInvitationDialog
 from hermit.ui.appearance import Appearance
@@ -50,6 +52,7 @@ from hermit.ui.components.conversation_list import ConversationList
 from hermit.ui.components.forms import Notice
 from hermit.ui.components.notices import ConnectionNotice, RequestsNotice
 from hermit.ui.components.status_view import NetworkLabel, StatusView
+from hermit.ui.components.update_indicator import UpdateIndicator, UpdateNotice
 from hermit.ui.components.widgets import (
     ElidedLabel,
     LogoLabel,
@@ -66,8 +69,10 @@ from hermit.ui.event_bridge import EventBridge
 from hermit.ui.group_dialogs import GroupDialog
 from hermit.ui.group_view import GroupView
 from hermit.ui.onboarding import OnboardingView
-from hermit.ui.settings_dialog import NETWORK, PRIVACY, SettingsDialog
+from hermit.ui.settings_dialog import NETWORK, PRIVACY, UPDATES, SettingsDialog
 from hermit.ui.theme import COLORS
+from hermit.ui.update_dialog import UpdateDialog
+from hermit.updates.first_start import FirstStart
 
 log = logging.getLogger(__name__)
 
@@ -136,6 +141,10 @@ class Sidebar(GrainSurface):
         self.notice.hide()
         self.announce_hint = AnnounceHint()
         self.announce_hint.hide()
+        self.update_notice = UpdateNotice()
+        self.update_notice.hide()
+        self.update_indicator = UpdateIndicator()
+        self.update_indicator.hide()
         self.network = NetworkLabel(profile)
         self.status = StatusView(clickable=True)
         self.settings_button = icon_button("settings", f"{strings.SETTINGS} (Ctrl+,)")
@@ -178,7 +187,9 @@ class Sidebar(GrainSurface):
         layout.addWidget(self.lists, 1)
         hints = QVBoxLayout()
         hints.setContentsMargins(12, 0, 12, 8)
-        hints.addWidget(self.announce_hint)
+        hints.setSpacing(8)
+        for hint in (self.announce_hint, self.update_notice, self.update_indicator):
+            hints.addWidget(hint)
         layout.addLayout(notices)
         layout.addLayout(hints)
         layout.addWidget(line())
@@ -250,6 +261,8 @@ class Workspace(QSplitter):
     privacy_settings_requested = Signal()
     invitation_requested = Signal()
     access_requested = Signal()
+    update_requested = Signal()
+    update_settings_requested = Signal()
 
     def __init__(self, app: HermitApplication, appearance: Appearance) -> None:
         super().__init__(Qt.Orientation.Horizontal)
@@ -323,6 +336,10 @@ class Workspace(QSplitter):
         hint = self.sidebar.announce_hint
         hint.announce_button.clicked.connect(self._announce)
         hint.dismiss_button.clicked.connect(self._dismiss_announce_hint)
+        self.sidebar.update_indicator.clicked.connect(self.update_requested)
+        notice = self.sidebar.update_notice
+        notice.settings_button.clicked.connect(self.update_settings_requested)
+        notice.accept_button.clicked.connect(self._accept_update_notice)
         self.sidebar.set_quarantined(app.messaging.quarantined_count())
         if app.network_profile.is_host:
             self.requests_notice.set_pending(app.access.pending_count)
@@ -423,6 +440,22 @@ class Workspace(QSplitter):
         self._app.update_settings(announce_hint_hidden=True)
         self.update_announce_hint()
 
+    def set_update_status(self, status: UpdateStatus) -> None:
+        preferences = self._app.preferences
+        self.sidebar.update_indicator.set_status(status, notify=preferences.update_notify)
+        self.sidebar.update_notice.text.setText(strings.UPDATE_NOTICE[status.transport])
+        self.sidebar.update_notice.setVisible(
+            status.obstacle is None
+            and preferences.update_checks
+            and not preferences.update_notice_seen
+        )
+
+    def _accept_update_notice(self) -> None:
+        self._app.update_preferences(update_notice_seen=True)
+        self.sidebar.update_notice.hide()
+        if self._app.updates is not None:
+            self._app.updates.settings_changed()
+
     def refresh_network_name(self) -> None:
         opened = self._app.network_profile.id
         for profile in self._app.profiles.all():
@@ -450,10 +483,18 @@ class MainWindow(QMainWindow):
     #: The window has closed, and Hermit should start again with the changed network.
     restart_requested = Signal()
 
-    def __init__(self, app: HermitApplication, appearance: Appearance) -> None:
+    def __init__(
+        self,
+        app: HermitApplication,
+        appearance: Appearance,
+        first_start: FirstStart | None = None,
+    ) -> None:
         super().__init__()
         self._app = app
         self._appearance = appearance
+        #: The result of the last update, which the user has not seen yet.
+        self._first_start = first_start or FirstStart(None)
+        self.update_dialog: UpdateDialog | None = None
         self.workspace: Workspace | None = None
         self.onboarding: OnboardingView | None = None
         self.settings_dialog: SettingsDialog | None = None
@@ -480,6 +521,25 @@ class MainWindow(QMainWindow):
             view.play_effect()
 
     def show_pending_notices(self) -> None:
+        """Tell the user what they have to know after the start, one thing after the other."""
+        if self._first_start.is_first:
+            self.show_problem(strings.UPDATE_INSTALLED.format(version=DISPLAY_VERSION))
+        problem, journal = self._first_start.problem, self._first_start.journal
+        if problem is None or journal is None:
+            self._show_announce_notice()
+            return
+        texts = [problem]
+        if self._app.set_aside:
+            texts += [strings.DATA_SET_ASIDE, "\n".join(map(str, self._app.set_aside))]
+        title = strings.UPDATE_UNDONE.format(version=journal.new)
+        dialog = ConfirmDialog(self, title, "\n\n".join(texts), strings.CLOSE, dangerous=False)
+        dialog.cancel_button.hide()
+        dialog.confirm_button.setFocus()
+        dialog.finished.connect(self._first_start.acknowledge)
+        dialog.finished.connect(self._show_announce_notice)
+        dialog.open()
+
+    def _show_announce_notice(self) -> None:
         """Tell the user of an older profile once what has changed about announcements."""
         if self.workspace is None or not self._app.settings.current.announce_notice:
             return
@@ -516,7 +576,11 @@ class MainWindow(QMainWindow):
         self.workspace.privacy_settings_requested.connect(self.open_privacy_settings)
         self.workspace.invitation_requested.connect(self.use_invitation)
         self.workspace.access_requested.connect(self.manage_access)
+        self.workspace.update_requested.connect(self.show_update)
+        self.workspace.update_settings_requested.connect(self.open_update_settings)
         self.workspace.set_status(self._app.network_status)
+        if self._app.updates is not None:
+            self.workspace.set_update_status(self._app.updates.status)
         self.setCentralWidget(self.workspace)
         for keys, action in (
             (QKeySequence.StandardKey.Find, self._focus_search),
@@ -565,6 +629,34 @@ class MainWindow(QMainWindow):
     def open_privacy_settings(self) -> None:
         self._open_page(PRIVACY)
 
+    @Slot()
+    def open_update_settings(self) -> None:
+        self._open_page(UPDATES)
+
+    @Slot()
+    def show_update(self) -> None:
+        """Open the new version, above the settings if they are open."""
+        updates = self._app.updates
+        if updates is None or updates.status.release is None or self.update_dialog is not None:
+            return
+        self.update_dialog = UpdateDialog(self.settings_dialog or self, updates)
+        self.update_dialog.finished.connect(self._on_update_dialog_closed)
+        self.update_dialog.open()
+
+    @Slot()
+    def _on_update_dialog_closed(self) -> None:
+        self.update_dialog = None
+
+    def _set_update_status(self, status: UpdateStatus) -> None:
+        assert self.workspace is not None
+        self.workspace.set_update_status(status)
+        if self.settings_dialog is not None:
+            self.settings_dialog.set_update_status(status)
+        if self.update_dialog is not None:
+            self.update_dialog.set_status(status)
+        if status.state is UpdateState.WAITING:
+            self._close_everything()  # The helper continues as soon as this process has ended.
+
     def _open_page(self, page: int) -> None:
         if self.settings_dialog is None:
             self.open_settings()
@@ -576,12 +668,16 @@ class MainWindow(QMainWindow):
         self.settings_dialog = SettingsDialog(self, self._app, self._appearance)
         self.settings_dialog.finished.connect(self._on_settings_closed)
         self.settings_dialog.restart_requested.connect(self.restart)
+        self.settings_dialog.update_requested.connect(self.show_update)
         self.settings_dialog.open()
 
     @Slot()
     def restart(self) -> None:
         """Close Hermit like the user would, then open it again."""
         self.restart_requested.emit()
+        self._close_everything()
+
+    def _close_everything(self) -> None:
         for dialog in self.findChildren(QDialog):  # A modal dialog would block the window.
             dialog.close()
         self.close()
@@ -631,6 +727,8 @@ class MainWindow(QMainWindow):
                 workspace.chat.refresh_route()
                 if self.settings_dialog is not None:
                     self.settings_dialog.set_status(status)
+            case UpdateStatusChanged(status):
+                self._set_update_status(status)
             case DiscoveryChanged():
                 if workspace.discovery.isVisible():
                     workspace.discovery.refresh()
@@ -686,6 +784,8 @@ class MainWindow(QMainWindow):
         if self.workspace is not None:
             self.workspace.refresh_network_name()
             self.workspace.update_announce_hint()
+            if self._app.updates is not None:
+                self.workspace.set_update_status(self._app.updates.status)
             self.workspace.discovery.refresh()
 
     @Slot()

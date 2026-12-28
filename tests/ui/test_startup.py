@@ -351,6 +351,10 @@ def assert_started_once(startup):
 
 
 def test_complete_animation_leads_to_the_main_window(paths, begin, qtbot):
+    # How long the disk needs to load the libraries for the first time is not measured here.
+    import hermit.application
+    import hermit.ui.main_window  # noqa: F401
+
     startup = begin(paths)
     # The profile is open and all services run long before the animation ends.
     qtbot.waitUntil(lambda: startup._is_open, timeout=1500)

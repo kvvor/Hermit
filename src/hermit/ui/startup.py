@@ -4,7 +4,7 @@ import logging
 import threading
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, Qt, Signal, Slot
 
 from hermit.config.paths import AppPaths
 from hermit.config.settings import Preferences
@@ -13,6 +13,7 @@ from hermit.models.network_profile import PUBLIC_PROFILE_ID
 from hermit.ui import strings
 from hermit.ui.appearance import Appearance
 from hermit.ui.splash_screen import SplashScreen
+from hermit.updates.first_start import FirstStart, UpdateInProgressError
 
 if TYPE_CHECKING:  # Both load Reticulum, which would delay the animation.
     from hermit.application import HermitApplication
@@ -36,9 +37,12 @@ class Startup(QObject):
     #: The start failed. Carries a message for the user, and whether the public profile could be
     #: opened instead. Hermit never does that without a question.
     failed = Signal(str, bool)
+    #: This copy of Hermit is being replaced by a new version at the moment.
+    is_updating = Signal(str)
 
     _opened = Signal()
     _open_failed = Signal(str, bool)
+    _found_update = Signal(str)
 
     def __init__(self, paths: AppPaths, preferences: Preferences, *, debug: bool = False) -> None:
         super().__init__()
@@ -51,10 +55,12 @@ class Startup(QObject):
         self.restart_requested = False
         self.window: MainWindow | None = None
         self.splash: SplashScreen | None = None
+        self._first_start = FirstStart(None)
         self._thread = threading.Thread(target=self._open, name="hermit-startup", daemon=True)
         queued = Qt.ConnectionType.QueuedConnection
         self._opened.connect(self._on_opened, queued)
         self._open_failed.connect(self._on_failed, queued)
+        self._found_update.connect(self._on_found_update, queued)
 
     def begin(self) -> None:
         if self._preferences.startup_animation:
@@ -78,6 +84,7 @@ class Startup(QObject):
 
     def _open(self) -> None:
         try:
+            self._first_start = self._begin_first_start()
             from hermit.application import HermitApplication
             from hermit.ui import main_window  # noqa: F401 - loaded here to save time later
 
@@ -86,6 +93,8 @@ class Startup(QObject):
             self._app = app
             if not app.needs_profile:
                 app.start()
+        except UpdateInProgressError as exc:
+            self._found_update.emit(exc.user_message)
         except HermitError as exc:
             log.error("Start failed: %s", type(exc).__name__)
             # If another Hermit is running, the other profile cannot be opened either.
@@ -101,8 +110,17 @@ class Startup(QObject):
     def _uses_other_profile(self) -> bool:
         return self._preferences.active_profile != PUBLIC_PROFILE_ID
 
+    @staticmethod
+    def _begin_first_start() -> FirstStart:
+        return FirstStart.begin()
+
     def _create_application(self, kind: "type[HermitApplication]") -> "HermitApplication":
-        return kind(self._paths, debug=self._debug, log_to_file=True)
+        return kind(
+            self._paths,
+            debug=self._debug,
+            log_to_file=True,
+            went_back_at=self._first_start.went_back_at,
+        )
 
     # --- Qt thread --------------------------------------------------------------------------------
 
@@ -144,9 +162,12 @@ class Startup(QObject):
 
         assert self._app is not None
         grain = self._app.preferences.grain_enabled
-        self.window = MainWindow(self._app, Appearance(grain=grain))
+        self.window = MainWindow(self._app, Appearance(grain=grain), self._first_start)
         self.window.restart_requested.connect(self._on_restart_requested)
         self.window_created.emit(self.window)
+        # The data are open and converted, the services run, and the window exists. A network
+        # connection is not a part of it: that Tor is not available says nothing about Hermit.
+        self._first_start.succeeded()
 
     @Slot()
     def _on_handed_over(self) -> None:
@@ -161,8 +182,21 @@ class Startup(QObject):
 
     @Slot(str, bool)
     def _on_failed(self, message: str, has_choice: bool) -> None:
+        self._dismiss_splash()
+        if self._first_start.is_watched:
+            # The helper brings the previous version back, and that one explains it.
+            self._first_start.failed(message)
+            QCoreApplication.exit(1)
+            return
+        self.failed.emit(message, has_choice)
+
+    @Slot(str)
+    def _on_found_update(self, message: str) -> None:
+        self._dismiss_splash()
+        self.is_updating.emit(message)
+
+    def _dismiss_splash(self) -> None:
         self._has_failed = True
         if self.splash is not None:
             self.splash.dismiss()
             self.splash = None
-        self.failed.emit(message, has_choice)

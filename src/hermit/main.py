@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 #: Exit code of the event loop if the user has chosen the public profile after an error.
 _OPEN_PUBLIC_PROFILE = 3
+_UPDATE_MESSAGE_MS = 5000
 
 
 def parse_arguments(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -67,6 +68,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     startup = Startup(paths, read_preferences(paths), debug=arguments.debug)
     startup.window_created.connect(_report_unexpected_errors)
     startup.failed.connect(_show_start_error)
+    startup.is_updating.connect(_show_running_update)
     _allow_ctrl_c(qt)
     try:
         startup.begin()
@@ -99,6 +101,18 @@ def _show_start_error(message: str, has_choice: bool) -> None:
         QApplication.exit(_OPEN_PUBLIC_PROFILE)
         return
     QApplication.exit(1)
+
+
+def _show_running_update(message: str) -> None:
+    """Say that Hermit starts by itself, then end.
+
+    The helper waits for the end of this process, so the message disappears without a click.
+    """
+    from hermit.ui.dialogs import show_for_a_moment
+
+    QApplication.setQuitOnLastWindowClosed(False)
+    show_for_a_moment(strings.UPDATE_RUNNING_TITLE, message, _UPDATE_MESSAGE_MS)
+    QApplication.exit(0)
 
 
 def _select_public_profile(paths: AppPaths) -> None:
