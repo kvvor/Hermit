@@ -356,7 +356,6 @@ class MessageHistory(QScrollArea):
         self._peer_name = ""
         self._settle = QTimer(self, singleShot=True, interval=_SETTLE_MS)
         self._settle.timeout.connect(self._on_settled)
-        self._settle.timeout.connect(self.settled)
 
         content = _Content(objectName="transparent")
         content.laid_out.connect(self._place)
@@ -712,13 +711,19 @@ class MessageHistory(QScrollArea):
                 return
 
     def _on_settled(self) -> None:
-        """After a movement to a message near the end, new ones are followed again."""
+        if self._layout.activate():
+            # The program was busy, and the messages have only got their positions now. Until
+            # then all of them were at the same place, and the user has seen none of them.
+            self.settle()
+            return
+        # After a movement to a message near the end, new ones are followed again.
         if self._anchor is not None and not self._follow and self._is_at_end():
             self._anchor = None
             self._follow = True
             self._has_new = False
             self._update_floating_buttons()
             self.reached_end.emit()
+        self.settled.emit()
 
     def _jump(self) -> None:
         if self._has_later:

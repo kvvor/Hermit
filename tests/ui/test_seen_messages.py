@@ -104,6 +104,17 @@ def test_only_messages_inside_the_viewport_are_seen(window, app, qtbot, seen):
     assert ids[15] not in seen
 
 
+def test_messages_without_a_position_are_not_seen(window, app, qtbot, seen):
+    """On a busy computer the time was over before the messages had been arranged. Then all of
+    them were at the upper edge, and counted as visible."""
+    ids = [receive(app, f"line {number}\n" * 4, f"m{number}") for number in range(30)]
+    window.workspace.open_conversation(ALICE)
+    window.workspace.chat.history._settle.timeout.emit()
+    assert seen == []
+    qtbot.waitUntil(lambda: bool(seen))
+    assert ids[-1] in seen and ids[0] not in seen
+
+
 def test_message_that_only_passes_by_is_not_seen(window, app, qtbot, seen):
     ids = [receive(app, f"line {number}\n" * 4, f"m{number}") for number in range(30)]
     window.workspace.open_conversation(ALICE)

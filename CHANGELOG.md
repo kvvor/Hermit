@@ -30,6 +30,7 @@
 
 - Starting and stopping Tor at the same moment could leave a connection that never became ready
 - Hermit could stop reacting when a long conversation was scrolled while messages arrived
+- On a busy computer, opening a conversation could send read receipts for messages that had not been visible
 
 ### Known limitations
 
