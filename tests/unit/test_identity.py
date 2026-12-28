@@ -7,6 +7,7 @@ from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths, ProfileLock
 from hermit.core.errors import IdentityStoreError, ProfileInUseError
 from hermit.core.identity_service import IdentityStore, delivery_address
+from hermit.utils import dpapi
 
 
 @pytest.fixture
@@ -113,7 +114,9 @@ def test_create_refuses_to_replace_an_existing_file(paths):
     assert paths.identity_file.read_bytes() == b"something"
 
 
-def test_private_key_is_not_stored_in_plain_text_on_windows(paths):
+def test_private_key_is_not_stored_in_plain_text_on_windows(paths, monkeypatch):
+    # Not the replacement in conftest.py, but what this system really has.
+    monkeypatch.setattr(dpapi, "AVAILABLE", sys.platform == "win32")
     paths.create_directories()
     identity = IdentityStore(paths.identity_file).create()
     document = json.loads(paths.identity_file.read_text("utf-8"))

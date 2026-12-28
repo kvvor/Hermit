@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import socket
+import sys
 import threading
 import time
 from pathlib import Path
@@ -16,7 +17,7 @@ from hermit.core.network_policy import NetworkPolicy
 from hermit.models.network_profile import Transport
 from hermit.models.tor import OnionState, TorState
 from hermit.network.connector import Connector
-from hermit.network.tor.bundle import TorBundle, load_manifest
+from hermit.network.tor.bundle import MISSING, NOT_SUPPORTED, TorBundle, load_manifest
 from hermit.network.tor.configuration import TorDirectories, render_torrc
 from hermit.network.tor.control import ControlConnection, ControlError, parse_pairs
 from hermit.network.tor.manager import TorManager
@@ -93,7 +94,7 @@ def test_missing_program_is_an_error_without_endless_attempts(tmp_path):
     manager = TorManager(TorBundle(tmp_path, load_manifest()), TorDirectories(tmp_path / "tor"))
     manager.start()
     wait(lambda: manager.status.state is TorState.ERROR)
-    assert "virus scanner" in manager.status.problem
+    assert manager.status.problem == (MISSING if sys.platform == "win32" else NOT_SUPPORTED)
     assert not manager.wait_until_ready(lambda: True)
     with pytest.raises(NetworkError):
         manager.connect("example.org", 80)

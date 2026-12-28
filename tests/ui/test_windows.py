@@ -370,10 +370,15 @@ def test_history_is_loaded_in_pages(window, app, qtbot):
     message_id = first.message.id
     chat.history.earlier_requested.emit()
     assert len(texts(chat)) == 100
+
+    def moved():
+        same = chat.history.bubble(message_id)
+        return abs(same.mapTo(chat.history, same.rect().topLeft()).y() - before)
+
+    # Only the "earlier" button above has moved, as soon as the new messages have their places.
+    qtbot.waitUntil(lambda: moved() <= 40)
     qtbot.wait(120)
-    same = chat.history.bubble(message_id)
-    after = same.mapTo(chat.history, same.rect().topLeft()).y()
-    assert abs(after - before) <= 40  # Only the "earlier" button above has moved.
+    assert moved() <= 40
     chat.history.earlier_requested.emit()
     assert texts(chat)[0] == "text 0" and len(texts(chat)) == 120
 
