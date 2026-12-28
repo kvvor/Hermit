@@ -14,6 +14,17 @@ Add-Type -Namespace Hermit -Name User32 -MemberDefinition @'
 public struct Point { public int X; public int Y; }
 [DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr w, ref Point p);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+public static void Hover(IntPtr window, int x, int y, int milliseconds) {
+    System.Threading.Thread thread = new System.Threading.Thread(delegate() {
+        for (int passed = 0; passed < milliseconds; passed += 50) {
+            int side = (passed / 50) % 2;
+            PostMessage(window, 0x0200, IntPtr.Zero, (IntPtr)((y << 16) | ((x + side) & 0xFFFF)));
+            System.Threading.Thread.Sleep(50);
+        }
+    });
+    thread.IsBackground = true;
+    thread.Start();
+}
 '@
 $Element = [System.Windows.Automation.AutomationElement]
 $Scope = [System.Windows.Automation.TreeScope]
@@ -152,19 +163,18 @@ function Send-Text([string]$Name, [string]$Text) {
 }
 
 function Start-Reply([string]$Name, [string]$Message) {
-    # The button appears beside a message while the pointer is above it. Only the window of
-    # Hermit gets this movement, and the pointer of the user stays where it is.
-    $handle = [IntPtr](Get-Window $Name).Current.NativeWindowHandle
-    $place = (Wait-Control $Name $Message).Current.BoundingRectangle
-    $point = New-Object Hermit.User32+Point
-    $point.X = [int]($place.X + $place.Width / 2)
-    $point.Y = [int]($place.Y + $place.Height / 2)
-    [void][Hermit.User32]::ScreenToClient($handle, [ref]$point)
+    # The button appears beside a message while the pointer is above it, and disappears soon after.
+    # To find it takes longer on a busy computer, so the movement goes on in the meantime. Only the
+    # window of Hermit gets it, and the pointer of the user stays where it is.
     [void](Wait-For "$Name cannot answer '$Message'" {
-        foreach ($side in 0, 1) {
-            $position = [IntPtr](($point.Y -shl 16) -bor (($point.X + $side) -band 0xFFFF))
-            [void][Hermit.User32]::PostMessage($handle, 0x0200, [IntPtr]::Zero, $position)
-        }
+        $handle = [IntPtr](Get-Window $Name).Current.NativeWindowHandle
+        $place = (Wait-Control $Name $Message).Current.BoundingRectangle
+        $point = New-Object Hermit.User32+Point
+        $point.X = [int]($place.X + $place.Width / 2)
+        $point.Y = [int]($place.Y + $place.Height / 2)
+        [void][Hermit.User32]::ScreenToClient($handle, [ref]$point)
+        [Hermit.User32]::Hover($handle, $point.X, $point.Y, 2000)
+        Start-Sleep -Milliseconds 200
         $button = Find-Control $Name "Reply" "Button"
         if ($button) {
             $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
