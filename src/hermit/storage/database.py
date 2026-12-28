@@ -1,6 +1,8 @@
 """SQLite connection management."""
 
 import logging
+import os
+import shutil
 import sqlite3
 import threading
 from collections.abc import Iterator, Sequence
@@ -144,6 +146,37 @@ class Database:
                     "The local message database is locked by another program. Try again."
                 ) from exc
             raise StorageError("The local message database could not be used.") from exc
+
+
+def restore_copy(path: Path, schema: tuple[tuple[str, ...], ...], since: float) -> Path | None:
+    """Go back to the copy that a newer version of Hermit has made at ``since`` or later.
+
+    That is only necessary if the newer version has converted the database, but did not work. The
+    converted file is kept beside it. Returns its new name, or ``None`` if nothing was done.
+    """
+    copy = backup_file(path, len(schema))
+    try:
+        if not path.is_file() or not copy.is_file() or copy.stat().st_mtime < since - 2:
+            return None
+        with closing(sqlite3.connect(path)) as connection:
+            if connection.execute("PRAGMA user_version").fetchone()[0] <= len(schema):
+                return None
+            # Everything has to be in one file before it gets another name.
+            connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        kept = path.with_name(f"{path.name}.newer-{int(since)}.bak")
+        if kept.exists():
+            return None
+        temporary = path.with_name(f"{path.name}.restored")
+        shutil.copy2(copy, temporary)
+        os.replace(path, kept)
+        for ending in ("-wal", "-shm"):
+            path.with_name(path.name + ending).unlink(missing_ok=True)
+        os.replace(temporary, path)
+    except (OSError, sqlite3.Error) as exc:
+        log.error("The copy of a database could not be restored: %s", type(exc).__name__)
+        return None
+    log.warning("A database was restored to schema version %d", len(schema))
+    return kept
 
 
 def backup_file(path: Path, version: int) -> Path:
