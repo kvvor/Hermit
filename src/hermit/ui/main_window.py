@@ -31,6 +31,7 @@ from hermit.core.events import (
     InvalidMessageRejected,
     MembersChanged,
     MessageAdded,
+    MessageDeleted,
     MessageUpdated,
     NetworkJoined,
     NetworkStatusChanged,
@@ -611,6 +612,9 @@ class MainWindow(QMainWindow):
                     QApplication.alert(self)
             case MessageUpdated(message):
                 workspace.view.message_updated(message)
+            case MessageDeleted(message):
+                for view in (workspace.chat, workspace.group_chat):
+                    view.message_deleted(message)
             case GroupChanged(group_id):
                 workspace.group_chat.group_changed(group_id)
                 self._notice_invitation(group_id)

@@ -9,7 +9,7 @@ from hermit.core.group_service import GroupService
 from hermit.core.messaging_service import MessagingService
 from hermit.core.receipts import ReceiptService
 from hermit.models.group import Group, GroupState, group_id_of
-from hermit.models.message import Message
+from hermit.models.message import Message, MessageRecipient
 from hermit.ui import strings
 from hermit.ui.components.widgets import (
     Avatar,
@@ -21,7 +21,7 @@ from hermit.ui.components.widgets import (
 )
 from hermit.ui.conversation_view import ConversationView
 from hermit.ui.dialogs import ConfirmDialog
-from hermit.ui.group_dialogs import GroupInfoDialog, MessageInfoDialog
+from hermit.ui.group_dialogs import GroupInfoDialog
 
 _ENDED = (GroupState.LEFT, GroupState.REMOVED, GroupState.CLOSED)
 
@@ -41,8 +41,6 @@ class GroupView(ConversationView):
         self._contacts = contacts
         self._group: Group | None = None
         self.info_dialog: GroupInfoDialog | None = None
-        self.message_dialog: MessageInfoDialog | None = None
-        self.history.info_requested.connect(self._show_message_info)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -145,6 +143,7 @@ class GroupView(ConversationView):
         self.obstacle_text.setText(obstacle or "")
         self.obstacle.setVisible(obstacle is not None and not is_invited)
         self.composer.setVisible(obstacle is None)
+        self._names_changed()
         self.info_button.setVisible(not is_invited)
         self.delete_button.setVisible(group.state in _ENDED)
         if self.info_dialog is not None:
@@ -156,18 +155,15 @@ class GroupView(ConversationView):
         if self._address is not None and group_id_of(self._address) == group_id:
             self.refresh()
 
-    def message_updated(self, message: Message) -> None:
-        super().message_updated(message)
-        dialog = self.message_dialog
-        if dialog is not None and dialog.message.id == message.id:
-            dialog.update_message(message)
-
     # --- User actions -----------------------------------------------------------------------------
 
-    def _submit(self, address: str, text: str) -> None:
+    def _submit(self, address: str, text: str, reply_to: int | None) -> None:
         group_id = group_id_of(address)
         assert group_id is not None
-        self._group_messages.send(group_id, text)
+        self._group_messages.send(group_id, text, reply_to)
+
+    def _recipients_of(self, message_id: int) -> list[MessageRecipient]:
+        return self._group_messages.recipients(message_id)
 
     def _retry(self, message: Message) -> None:
         """All Hermit programs recognise a repetition, so there is nothing to ask."""
@@ -208,15 +204,6 @@ class GroupView(ConversationView):
 
     def _on_info_closed(self) -> None:
         self.info_dialog = None
-
-    def _show_message_info(self, message: Message) -> None:
-        self.message_dialog = MessageInfoDialog(self.window(), self._group_messages, message)
-        self.message_dialog.retry_requested.connect(self._retry)
-        self.message_dialog.finished.connect(self._on_message_info_closed)
-        self.message_dialog.open()
-
-    def _on_message_info_closed(self) -> None:
-        self.message_dialog = None
 
     def _forget(self) -> None:
         super()._forget()

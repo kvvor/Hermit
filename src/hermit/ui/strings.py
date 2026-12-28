@@ -151,7 +151,39 @@ TYPE_MESSAGE = "Type a message…"
 SEND = "Send message (Enter)"
 RETRY = "Retry"
 NEW_MESSAGES = "New messages"
+LATEST_MESSAGES = "Latest messages"
 LOAD_EARLIER = "Show earlier messages"
+LOAD_LATER = "Show later messages"
+
+# Replies
+REPLY = "Reply"
+REPLYING_TO = "Replying to {name}"
+REPLYING_TO_YOURSELF = "Replying to yourself"
+CANCEL_REPLY = "Cancel the reply (Esc)"
+RETURN_TO_REPLY = "Return to reply"
+QUOTE_OF_YOU = "You"
+NO_TEXT = "Message without text"
+GO_TO_ORIGINAL = "Go to the original message"
+QUOTED_BY = "Quoted by {name}"
+QUOTE_NOT_VERIFIED = (
+    "The original message is not on this device. The author of the reply has sent this text, and "
+    "nobody can check it."
+)
+ORIGINAL_UNAVAILABLE = "Original message unavailable"
+ORIGINAL_UNAVAILABLE_NOTE = (
+    "It was deleted on this device, never arrived, or was written before you joined."
+)
+CANNOT_REPLY = "Nobody else has this message, so it cannot be answered."
+COPY_TEXT = "Copy text"
+COPY_SELECTION = "Copy selected text"
+SELECT_ALL = "Select all"
+COPY_MESSAGE_ID = "Copy message ID"
+MESSAGE_DETAILS = "Message details"
+DELETE_MESSAGE = "Delete…"
+DELETE_MESSAGE_TITLE = "Delete this message?"
+DELETE_MESSAGE_TEXT = (
+    "It is permanently deleted from this device. Nobody else is told, and others keep their copies."
+)
 EDIT_CONTACT = "Edit name"
 DELETE_CONTACT = "Remove contact"
 DELETE_CONVERSATION = "Delete conversation"
@@ -279,8 +311,12 @@ CLOSE_GROUP_TEXT = (
     "on the computers of the members."
 )
 INFO = "Info"
-MESSAGE_INFO = "Message info"
-MESSAGE_SUMMARY = "Written: {time}\n{progress}"
+WRITTEN_BY = "From: {name}"
+WRITTEN_AT = "Written: {time}"
+RECEIVED_AT = "Received: {time}"
+STATUS_OF_MESSAGE = "Status: {status}"
+REPLY_TO_MESSAGE = "Reply to: {text}"
+MESSAGE_ID = "Message ID"
 RECIPIENTS = "Recipients"
 RETRY_FAILED = "Retry"
 MISSING_RECEIPT_NOTE = (

@@ -1,4 +1,4 @@
-"""Dialogs for groups: create, invite, manage, and the deliveries of one message."""
+"""Dialogs for groups: create, invite and manage."""
 
 from collections.abc import Callable, Sequence
 
@@ -14,19 +14,15 @@ from PySide6.QtWidgets import (
 
 from hermit.core.contact_service import ContactService
 from hermit.core.errors import HermitError
-from hermit.core.group_messages import GroupMessages
 from hermit.core.group_service import GroupService
 from hermit.models.contact import Contact
 from hermit.models.group import GroupState, MemberRole, MemberState
-from hermit.models.message import DeliveryStatus, Message
-from hermit.ui import icons, strings
+from hermit.ui import strings
 from hermit.ui.components.contact_picker import ContactPicker
 from hermit.ui.components.forms import caption
 from hermit.ui.components.two_line_delegate import DETAIL_ROLE, TwoLineDelegate
 from hermit.ui.components.widgets import label, push_button, set_tooltip
 from hermit.ui.dialogs import BaseDialog, ConfirmDialog, show_error
-from hermit.ui.formatting import date_and_time
-from hermit.ui.message_status import status_of_recipient
 from hermit.utils.validation import MAX_NAME_LENGTH, short_address
 
 _ADDRESS = Qt.ItemDataRole.UserRole
@@ -136,7 +132,7 @@ class NameDialog(BaseDialog):
         self.accept()
 
 
-class _People(QListWidget):
+class People(QListWidget):
     """A list that is only as high as necessary."""
 
     def __init__(self, name: str, *, selectable: bool = True) -> None:
@@ -189,12 +185,12 @@ class GroupInfoDialog(BaseDialog):
         self.body.addWidget(self.summary)
         self.body.addSpacing(8)
         self.members_caption = label(role="field")
-        self.members = _People(strings.MEMBERS)
+        self.members = People(strings.MEMBERS)
         self.members.itemSelectionChanged.connect(self._on_selected)
         self.body.addWidget(self.members_caption)
         self.body.addWidget(self.members)
         self.invitations_caption = label(strings.INVITATIONS, "field")
-        self.invitations = _People(strings.INVITATIONS)
+        self.invitations = People(strings.INVITATIONS)
         self.invitations.itemSelectionChanged.connect(self._on_selected)
         self.body.addWidget(self.invitations_caption)
         self.body.addWidget(self.invitations)
@@ -355,55 +351,3 @@ class GroupInfoDialog(BaseDialog):
             action()
         except HermitError as exc:
             show_error(self, "Hermit", exc.user_message)
-
-
-class MessageInfoDialog(BaseDialog):
-    """The state of an own group message for every recipient."""
-
-    retry_requested = Signal(object)
-
-    def __init__(self, parent: QWidget | None, messages: GroupMessages, message: Message) -> None:
-        super().__init__(parent, strings.MESSAGE_INFO, 440)
-        self._messages = messages
-        self.message = message
-        self.summary = label(role="secondary", wrap=True)
-        self.recipients = _People(strings.RECIPIENTS, selectable=False)
-        self.retry_button = push_button(strings.RETRY_FAILED)
-        self.retry_button.clicked.connect(lambda: self.retry_requested.emit(self.message))
-        self.done_button = push_button(strings.DONE, "primary")
-        self.done_button.clicked.connect(self.accept)
-        self.body.addWidget(self.summary)
-        self.body.addSpacing(6)
-        self.body.addWidget(self.recipients)
-        self.body.addSpacing(4)
-        self.body.addWidget(label(strings.MISSING_RECEIPT_NOTE, "small", wrap=True))
-        bottom = QHBoxLayout()
-        bottom.setSpacing(8)
-        bottom.addStretch(1)
-        bottom.addWidget(self.retry_button)
-        bottom.addWidget(self.done_button)
-        self.body.addSpacing(12)
-        self.body.addLayout(bottom)
-        self.done_button.setFocus()
-        self.update_message(message)
-
-    def update_message(self, message: Message) -> None:
-        self.message = message
-        progress = message.progress
-        assert progress is not None
-        self.summary.setText(
-            strings.MESSAGE_SUMMARY.format(
-                time=date_and_time(message.created_at), progress=strings.progress_text(progress)
-            )
-        )
-        self.recipients.clear()
-        for recipient in self._messages.recipients(message.id):
-            status = status_of_recipient(recipient)
-            item = self.recipients.add(recipient.display_name, status.text, recipient.address)
-            item.setIcon(icons.icon(status.icon, 16, status.tint))
-            item.setToolTip(status.tooltip)
-        self.recipients.fit()
-        status = message.delivery_status
-        self.retry_button.setVisible(status in (DeliveryStatus.FAILED, DeliveryStatus.UNKNOWN))
-        if self.isVisible():
-            self.fit_height()

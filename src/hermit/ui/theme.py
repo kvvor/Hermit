@@ -25,6 +25,10 @@ class Colors:
     # Messages
     bubble_out: str = "#173D29"
     bubble_in: str = "#121C16"
+    #: Behind a quotation: a little lighter on dark surfaces, a little darker on own messages.
+    quote: str = "#17271E"
+    quote_out: str = "#112F20"
+    quote_hover: str = "#1B3528"
     # Accents
     accent: str = "#65B88A"
     accent_bright: str = "#86D9A8"

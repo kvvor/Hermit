@@ -148,6 +148,8 @@ class ChatView(ConversationView):
         self.edit_button.setVisible(accepted)
         self.delete_button.setVisible(not is_new)
         self.composer.setVisible(accepted or is_new)
+        self.history.set_peer_name(name)
+        self._names_changed()
         self.banner.setVisible(not accepted)
         is_request = state is ContactState.REQUEST
         note = strings.NEW_CONVERSATION_NOTE if is_new else strings.NOT_A_CONTACT
@@ -184,11 +186,11 @@ class ChatView(ConversationView):
 
     # --- User actions ---------------------------------------------------------------------------
 
-    def _submit(self, address: str, text: str) -> None:
+    def _submit(self, address: str, text: str, reply_to: int | None) -> None:
         if self._contact is None and address == self._new_address:
             self._messaging.send_first(address, text)
         else:
-            self._messaging.send(address, text)
+            self._messaging.send(address, text, reply_to)
 
     def _counts_as_seen(self) -> bool:
         """The messages of a request do not."""
