@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QGuiApplication, QKeySequence
+from PySide6.QtGui import QAccessible, QGuiApplication, QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QToolTip
 
@@ -353,6 +353,17 @@ def test_visible_original_is_marked_for_a_moment(chat, qtbot, monkeypatch):
     qtbot.waitUntil(lambda: not chat.history.return_button.isVisible())
 
 
+def accessible_names(widget):
+    """The names that a screen reader can find inside a widget."""
+    names, waiting = set(), [QAccessible.queryAccessibleInterface(widget)]
+    while waiting:
+        element = waiting.pop()
+        if not element.state().invisible:
+            names.add(element.text(QAccessible.Text.Name))
+            waiting += [element.child(index) for index in range(element.childCount())]
+    return names
+
+
 def middle_of(history, bubble):
     return bubble.mapTo(history.viewport(), bubble.rect().center()).y()
 
@@ -371,6 +382,7 @@ def test_original_outside_the_loaded_pages(long_chat, app, qtbot, monkeypatch):
         lambda: abs(middle_of(history, original) - history.viewport().height() / 2) < 60
     )
     assert history.return_button.isVisible() and not history.jump_button.isVisible()
+    assert strings.RETURN_TO_REPLY in accessible_names(view)
     assert view.address == ALICE
     assert app.messaging.conversations() == unread
 
@@ -386,12 +398,17 @@ def test_later_messages_are_loaded_in_pages(long_chat, qtbot):
     view, history = long_chat, long_chat.history
     qtbot.mouseClick(bubble_with(view, "text 299").quote, LEFT)
     original = bubble_with(view, "text 10")
-    qtbot.wait(50)
+    # On a busy computer the messages get their positions later than the click returns.
+    qtbot.waitUntil(
+        lambda: abs(middle_of(history, original) - history.viewport().height() / 2) <= 2
+    )
     before = middle_of(history, original)
     last = int(history.messages[-1].content.removeprefix("text "))
     history.later_requested.emit()
-    qtbot.wait(50)
     assert history.messages[-1].content == f"text {last + 50}"
+    height = history.widget().height()
+    qtbot.waitUntil(lambda: history.widget().height() > height)
+    qtbot.wait(50)
     assert middle_of(history, original) == before  # Nothing has moved.
     while history.has_later:
         history.later_requested.emit()
@@ -405,6 +422,7 @@ def test_new_message_does_not_disturb_an_older_part(long_chat, app, qtbot):
     receive(app, ALICE, "something new", "new")
     qtbot.waitUntil(history.jump_button.isVisible)
     assert history.jump_button.text() == strings.NEW_MESSAGES
+    assert strings.NEW_MESSAGES in accessible_names(view)
     assert [message.id for message in history.messages] == shown
     assert not history.at_end
     qtbot.mouseClick(history.jump_button, LEFT)

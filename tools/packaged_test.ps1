@@ -174,6 +174,10 @@ legacy.SETTINGS |= {"tcp_host": "127.0.0.1", "tcp_port": "9"}
     Step "Bob has answered"
 
     Start-Reply "alice" "Bob*Me!"
+    # Another message arrives in the meantime, and is so long that the reply and its original are
+    # never visible together.
+    Send-Text "bob" ("My list:" + (-join (1..60 | ForEach-Object { "`nThing $_" })))
+    [void](Wait-Control "alice" "Bob*My list:*Thing 60" -Seconds 45)
     Send-Text "alice" "Then bring the rope"
     [void](Wait-Control "bob" "*Then bring the rope" -Seconds 45)
     [void](Wait-Control "bob" "You Me!")
@@ -198,6 +202,8 @@ legacy.SETTINGS |= {"tcp_host": "127.0.0.1", "tcp_port": "9"}
     [void](Wait-Control "alice" "Bob Me!")
     Press "alice" "Bob Me!"
     [void](Wait-Control "alice" "Return to reply" "Button")
+    Press "alice" "Return to reply"
+    [void](Wait-For "alice is not back at the reply" { -not (Find-Control "alice" "Return to reply" "Button") })
     [void](Wait-Control "alice" $(if ($WithoutFocus) { "*Delivered 1/1*" } else { "*Read 1/1*" }))
     [void](Wait-Control "bob" "Private TCP Network*" -Seconds 60)
     Step "group, messages, replies, states and appearance are there after a restart, and Bob is connected again"

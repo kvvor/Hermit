@@ -395,7 +395,8 @@ class MessageHistory(QScrollArea):
         bar.rangeChanged.connect(self.settle)
 
     def _floating_button(self, text: str) -> QToolButton:
-        button = QToolButton(self)
+        # Qt tells screen readers only about what is inside of the visible area of a scroll area.
+        button = QToolButton(self.viewport())
         button.setProperty("variant", "floating")
         button.setText(text)
         button.setIcon(icons.icon("arrow-down", 16))
@@ -739,9 +740,10 @@ class MessageHistory(QScrollArea):
         shown = [b for b in (self.return_button, self.jump_button) if not b.isHidden()]
         for button in shown:
             button.adjustSize()
-        left = (self.width() - sum(b.width() for b in shown) - 8 * max(0, len(shown) - 1)) // 2
+        area = self.viewport().size()
+        left = (area.width() - sum(b.width() for b in shown) - 8 * max(0, len(shown) - 1)) // 2
         for button in shown:
-            button.move(left, self.height() - button.height() - 12)
+            button.move(left, area.height() - button.height() - 12)
             button.raise_()
             left += button.width() + 8
 

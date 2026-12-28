@@ -32,6 +32,7 @@
 - Hermit could stop reacting when a long conversation was scrolled while messages arrived
 - After a connection was replaced, for example because Tor had restarted, Hermit could take the silence of the old one for the
   answer that the other program supports neither replies nor read receipts, and believed it for twelve hours
+- Screen readers could not find the button that leads to new messages
 - On a busy computer, opening a conversation could send read receipts for messages that had not been visible
 
 ### Known limitations
