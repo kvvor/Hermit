@@ -197,6 +197,61 @@ Only possible with a published and signed release, see [RELEASE_PROCESS.md](RELE
 Repeat test A with Sideband or MeshChatX on one side. Text must arrive in both directions, both sides must show
 the delivery, and the other program must show nothing about receipts or groups.
 
+## Results for 0.3.1-alpha.1
+
+Tested on 2026-12-28 with Windows 11 (build 26300), Python 3.12.10, RNS 1.6.2, LXMF 1.3.2, PySide6 6.12.1, python-tuf 7.0.1 and
+Tor 0.4.9.18, on **one** computer. "Local GitHub" means the HTTPS server of the tests on this computer.
+
+| Test | Result |
+|---|---|
+| Unit tests (1054) and interface tests (317) | PASSED |
+| Network tests with real RNS and LXMF over loopback TCP (38) | PASSED |
+| – direct replies in both directions, a reply to a reply, a deleted original, restart of both | PASSED |
+| – replies in a group of three, a new member, restart of all | PASSED |
+| – a reply to a plain LXMF program, and one from it | PASSED |
+| – a reply after the TCP connection below an open link was replaced | PASSED |
+| Tor tests with real processes and real Tor (6) | PASSED in the last run, see below |
+| – a reply that was written while Tor was away arrives later and names the same message | PASSED |
+| – request of the update service to the real GitHub through Tor, without another connection | PASSED |
+| Packaged programs with a local GitHub: search, interrupted download, verification, installation, restart | PASSED |
+| – identity, contacts, networks, messages and replies are the same afterwards | PASSED |
+| – a changed archive is refused, and no file of the program changes | PASSED |
+| – a version that converts the database and does not start is undone, and the old data are used again | PASSED |
+| – only the documented fields are sent to the server | PASSED |
+| The program that has updated itself: private network, group, messages, reply, restart (`packaged_test.ps1`) | PASSED |
+| `Hermit.exe`: smoke test of the build script, with the unpacked release archive | PASSED |
+| `Hermit.exe`: `packaged_test.ps1`, with a profile that versions 0.1 and 0.3.0 have used before | PASSED |
+| `Hermit.exe`: `packaged_tor_test.ps1` with real Tor | PASSED |
+| Download code with the real GitHub, directly: redirect to the storage server, continuation in the middle of a file | PASSED, with a small file of a public project |
+| Release archive: contents, checksums, no private files | PASSED |
+| **An update from the real GitHub, with a real signature of the owner** | NOT RUN. The keys do not exist yet, the repository is private, and no version was published |
+| The new workflows on GitHub, and Linux | NOT RUN. The branch was not pushed. The rules that the workflows must follow are checked by a test |
+| Power failure during an update | NOT RUN. Interrupted updates were simulated at every step |
+| Two computers, one of them with version 0.3.0 | NOT RUN, only one computer was available. The text for older versions was tested automatically |
+| Read receipts of the packaged program on a visible screen | NOT RUN with this version. The network tests check receipts |
+| Sideband, MeshChatX and other LXMF programs | NOT RUN |
+| Leak test with a packet capture | NOT RUN. The tables of Windows were checked, as for version 0.3.0 |
+| Screen reader, used by a person | NOT RUN |
+
+Findings of these tests:
+
+- **Fixed:** a screen reader would have read the captions in the update dialog twice instead of the version, and could not press the
+  button in the sidebar. The buttons **Return to reply** and **New messages** did not exist for it at all.
+- **Fixed:** the archive of a version stayed on the disk after it was installed.
+- **Fixed:** the state of the kill switch survived from one test to the next. This was the cause of a failed test on GitHub.
+- **Fixed:** after Tor had restarted, Hermit took the silence of an old link for the answer that the other program does not
+  support replies, and sent them as plain text for twelve hours. The test with the kill switch has found this. The same was possible
+  with read receipts in version 0.3.0.
+- **Fixed:** on a busy computer, Hermit could report messages as seen before they had been arranged on the screen.
+- **Slow Tor:** three earlier runs of the Tor tests failed today, because Tor needed longer than 150 seconds to load the list of
+  relays or to find a new onion service. Since then, the tests keep the public list of relays, and all six have passed. Hermit
+  shows such a state as "connecting", and messages wait.
+- **Load:** some tests of the interface compare times. They failed while proofs of work and other tests ran on the same computer, and
+  passed without them.
+- **Confirmed:** GitHub allows 60 questions per hour to its API for each IP address. The address of the test computer had used
+  all of them, probably because the provider shares it between customers. Hermit then relies on the signed list, which has no
+  such limit. Exits of Tor will often have the same problem.
+
 ## Results for 0.3.0-alpha.1
 
 Tested on 2026-12-26 with Windows 11 (build 26300), Python 3.12.10, RNS 1.6.2, LXMF 1.3.2, PySide6 6.12.1 and Tor
