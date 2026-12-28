@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hermit-messenger"
-version = "0.3.0a1"
+dynamic = ["version"]  # src/hermit/__init__.py
 description = "Decentralized, offline-first desktop messenger built on Reticulum and LXMF."
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
@@ -20,6 +20,12 @@ dependencies = [
     "python-socks>=3.2,<4",
     # Creates and reads the QR codes of invitations. It has no dependencies of its own.
     "zxing-cpp>=3.2.2,<4",
+    # Verifies the signed list of versions (The Update Framework), and compares versions.
+    "tuf>=7.0.1,<8",
+    "securesystemslib[crypto]>=1.6,<2",
+    "semver>=3.0.4,<4",
+    # The public certificate authorities for the connection to GitHub, the same on every computer.
+    "certifi",
 ]
 
 [project.optional-dependencies]
@@ -34,6 +40,9 @@ dev = [
 [project.gui-scripts]
 hermit = "hermit.main:main"
 
+[tool.setuptools.dynamic]
+version = { attr = "hermit.__version__" }
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
@@ -43,6 +52,7 @@ hermit = [
     "resources/icons/*.svg",
     "resources/*.json",
     "resources/network/*.json",
+    "resources/update/*.json",
     "resources/brand/*",
     "resources/brand/splash/*",
     "resources/brand/splash/masks/*",
@@ -52,7 +62,7 @@ hermit = [
 testpaths = ["tests"]
 # The public Tor network is only used if somebody asks for it: pytest -m tor
 addopts = "-ra --strict-markers"
-pythonpath = ["tests"]
+pythonpath = ["tests", "tools"]
 qt_api = "pyside6"
 markers = [
     "network: starts real Reticulum processes on the loopback interface",

@@ -2,8 +2,8 @@
 
 APP_NAME = "Hermit"
 
-#: Python package version (PEP 440).
-__version__ = "0.3.0a1"
+#: The version, as defined by https://semver.org. This is its only place: the package, the
+#: executable files, the release archive and the search for updates all read it from here.
+__version__ = "0.3.1-alpha.1"
 
-#: Human readable release name.
-DISPLAY_VERSION = "0.3.0-alpha.1"
+DISPLAY_VERSION = __version__
