@@ -217,7 +217,7 @@ class LxmfService:
                 self._identity,
                 self._destination_of(address),
                 router.open_link_to(bytes.fromhex(address)),
-                lambda link: router.adopt(bytes.fromhex(address), link),
+                lambda link, silent: router.adopt(bytes.fromhex(address), link, silent),
                 on_answer,
             )
         except Exception:  # the event is repeated later
@@ -353,9 +353,17 @@ class _Router(LXMF.LXMRouter):
                 return link
         return None
 
-    def adopt(self, target: bytes, link: RNS.Link) -> None:
-        """Use an open link for messages in both directions, unless there already is one."""
-        if self.direct_links.setdefault(target, link) is link:
+    def adopt(self, target: bytes, link: RNS.Link, silent: RNS.Link | None) -> None:
+        """Use an open link for messages in both directions, unless there already is one.
+
+        ``silent`` is an earlier link without an answer. Messages would wait for it in vain. LXMF
+        sends the ones that were on their way again, and the recipient ignores a second copy.
+        """
+        if silent is not None and self.direct_links.get(target) is silent:
+            self.direct_links[target] = link
+            self.delivery_link_established(link)
+            silent.teardown()
+        elif self.direct_links.setdefault(target, link) is link:
             self.delivery_link_established(link)
 
     def process_outbound(self, sender: object = None) -> None:

@@ -1,7 +1,11 @@
 """Replies between real programs (scenarios C and D of the specification of 0.3.1)."""
 
+import contextlib
+import time
+
 import groups
 import pytest
+from nodes import Relay
 from test_group_network import start_all
 
 pytestmark = pytest.mark.network
@@ -52,6 +56,37 @@ def test_direct_replies_in_both_directions(public):
     quoted = [m["reply"] and m["reply"]["original"]["excerpt"] for m in messages]
     question = "Are you available tomorrow evening?"
     assert quoted == [None, question, "Yes, after 18:00.", question]
+
+
+def test_reply_after_the_connection_was_replaced(private):
+    """RNS believes for minutes that the old link is open. Bob asks on it what Alice's program is
+    able to read, and must not take the silence for an answer."""
+    private.host("a")
+    alice = private.start("a")
+    alice.wait_status(address_ready=True)
+    with contextlib.closing(Relay(private.port)) as relay:
+        private.join("b", port=relay.port)
+        bob = private.start("b")
+        bob.wait_status(membership="verified", address_ready=True)
+        bob.add_contact("Alice", alice.address)
+        alice.add_contact("Bob", bob.address)
+        question = alice.send(bob.address, "a question")
+        received = bob.wait_message("a question")["id"]
+        alice.wait_delivery(question)
+        # From now on, Bob would use the link that Alice has opened.
+        log = private.directory / "b" / "logs" / "hermit.log"
+        deadline = time.monotonic() + 30
+        while "Backchannel became available" not in log.read_text("utf-8"):
+            assert time.monotonic() < deadline
+            time.sleep(0.2)
+
+        relay.cut()
+        bob.until("network_status", lambda s: s["tcp"]["state"] != "connected")
+        bob.wait_status(membership="verified", timeout=60)
+        answer = bob.send(alice.address, "an answer", received)
+        bob.wait_delivery(answer, timeout=90)
+        assert alice.wait_message("an answer")["reply"]["original"]["id"] == question
+        assert bob.call("messaging.message", answer)["reply"]["form"] == "fields"
 
 
 def test_program_that_does_not_know_hermit(public, plain_lxmf_node):

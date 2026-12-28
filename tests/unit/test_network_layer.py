@@ -15,7 +15,7 @@ from hermit.core.identity_service import delivery_address
 from hermit.models.message import DeliveryOutcome, SignatureState
 from hermit.models.network import LanStatus, NetworkPhase, NetworkState, NetworkStatus, TcpStatus
 from hermit.models.network import TcpState as Tcp
-from hermit.network import lxmf_service, rns_compat
+from hermit.network import capability_query, lxmf_service, rns_compat
 from hermit.network.controller import AnnouncePolicy
 from hermit.network.network_config import LAN_INTERFACE, TCP_INTERFACE, NetworkConfig
 from hermit.network.network_config import render_reticulum_config as render
@@ -330,6 +330,93 @@ def test_router_listens_on_its_links_before_it_identifies_itself(monkeypatch):
     )
     router.process_outbound()
     assert ready == [True]
+
+
+# --- Questions to other programs ------------------------------------------------------------------
+
+
+class Question:
+    """A question whose links never lead anywhere by themselves."""
+
+    def __init__(self, monkeypatch, *, existing):
+        self.opened, self.adopted, self.answers = [], [], []
+        links = MagicMock(side_effect=self._open, ACTIVE=RNS.Link.ACTIVE)
+        monkeypatch.setattr(capability_query, "RNS", SimpleNamespace(Link=links))
+        self.existing = self._link() if existing else None
+        capability_query.CapabilityQuery(
+            MagicMock(),
+            MagicMock(),
+            self.existing,
+            lambda link, silent: self.adopted.append((link, silent)),
+            lambda reached, answer: self.answers.append((reached, answer)),
+        )
+
+    @staticmethod
+    def _link():
+        return MagicMock(status=RNS.Link.ACTIVE, rtt=0.1)
+
+    def _open(self, _destination, established, closed):
+        link = self._link()
+        link.established, link.closed = lambda: established(link), lambda: closed(link)
+        self.opened.append(link)
+        return link
+
+    @staticmethod
+    def stay_silent(link):
+        link.request.call_args.kwargs["failed_callback"](None)
+
+    @staticmethod
+    def answer(link, response):
+        link.request.call_args.kwargs["response_callback"](SimpleNamespace(response=response))
+
+
+def test_silence_on_an_old_link_is_no_answer(monkeypatch):
+    """The connection below the link was replaced, and RNS does not know it yet."""
+    question = Question(monkeypatch, existing=True)
+    question.stay_silent(question.existing)
+    assert question.answers == []
+    (link,) = question.opened
+    link.established()
+    assert question.adopted == [(link, question.existing)]
+    question.answer(link, b"features")
+    assert question.answers == [(True, b"features")]
+
+
+def test_nobody_is_reached_if_no_new_link_can_be_opened(monkeypatch):
+    question = Question(monkeypatch, existing=True)
+    question.stay_silent(question.existing)
+    question.opened[0].closed()
+    assert question.answers == [(False, None)]
+
+
+def test_other_program_stays_silent_on_a_new_link(monkeypatch):
+    question = Question(monkeypatch, existing=False)
+    (link,) = question.opened
+    link.established()
+    question.stay_silent(link)
+    assert question.answers == []  # One lost question is not enough.
+    question.stay_silent(link)
+    assert question.answers == [(True, None)] and question.opened == [link]
+
+
+@pytest.mark.parametrize("is_own", [True, False])
+def test_new_link_replaces_the_silent_one(is_own):
+    silent, new = MagicMock(), MagicMock()
+    router = object.__new__(lxmf_service._Router)
+    router.direct_links = {b"peer": silent} if is_own else {}
+    router.adopt(b"peer", new, silent)
+    assert router.direct_links == {b"peer": new}
+    new.set_packet_callback.assert_called_once()
+    assert silent.teardown.called is is_own  # The other side closes the links that it has opened.
+
+
+def test_working_link_is_not_replaced():
+    present, new = MagicMock(), MagicMock()
+    router = object.__new__(lxmf_service._Router)
+    router.direct_links = {b"peer": present}
+    router.adopt(b"peer", new, None)
+    assert router.direct_links == {b"peer": present}
+    present.teardown.assert_not_called()
 
 
 # --- Reply fields ---------------------------------------------------------------------------------

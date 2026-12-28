@@ -89,6 +89,51 @@ class Hub:
         self._program.stop()
 
 
+class Relay:
+    """Passes a TCP connection on. The test can end it, as a restarted router or Tor does."""
+
+    def __init__(self, target: int) -> None:
+        self._target = target
+        self._server = socket.create_server(("127.0.0.1", 0))
+        self.port = self._server.getsockname()[1]
+        self._sockets: list[socket.socket] = []
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self) -> None:
+        with contextlib.suppress(OSError):  # until it is closed
+            while True:
+                visitor = self._server.accept()[0]
+                try:
+                    host = socket.create_connection(("127.0.0.1", self._target), timeout=5)
+                except OSError:
+                    visitor.close()
+                    continue
+                host.settimeout(None)
+                self._sockets += [visitor, host]
+                for ends in ((visitor, host), (host, visitor)):
+                    threading.Thread(target=self._pass_on, args=ends, daemon=True).start()
+
+    @staticmethod
+    def _pass_on(source: socket.socket, target: socket.socket) -> None:
+        with contextlib.suppress(OSError):
+            while data := source.recv(65536):
+                target.sendall(data)
+        for end in (source, target):
+            with contextlib.suppress(OSError):
+                end.shutdown(socket.SHUT_RDWR)
+
+    def cut(self) -> None:
+        """End the present connections. New ones are accepted."""
+        connections, self._sockets = self._sockets, []
+        for end in connections:
+            with contextlib.suppress(OSError):
+                end.shutdown(socket.SHUT_RDWR)
+
+    def close(self) -> None:
+        self._server.close()
+        self.cut()
+
+
 class Nodes:
     """The prepared profiles, connected to one hub."""
 

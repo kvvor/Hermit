@@ -23,17 +23,25 @@ _ATTEMPTS = 2
 
 
 class CapabilityQuery:
-    """One question. ``on_answer`` is called exactly once with (reached, answer)."""
+    """One question. ``on_answer`` is called exactly once with (reached, answer).
+
+    Reticulum believes for minutes that a link is open although the connection below it was
+    replaced. So silence on an existing link proves nothing. The question is repeated on a new
+    one, which only exists if the other side has confirmed it. ``on_link`` is called with this
+    link and the silent one that it replaces.
+    """
 
     def __init__(
         self,
         identity: RNS.Identity,
         destination: RNS.Destination,
         existing_link: RNS.Link | None,
-        on_link: Callable[[RNS.Link], None],
+        on_link: Callable[[RNS.Link, RNS.Link | None], None],
         on_answer: Callable[[bool, object], None],
     ) -> None:
         self._identity = identity
+        self._destination = destination
+        self._existing = existing_link
         self._on_link = on_link
         self._on_answer = on_answer
         self._lock = threading.Lock()
@@ -43,22 +51,25 @@ class CapabilityQuery:
         self._timer = threading.Timer(_LINK_TIMEOUT, self._give_up)
         self._timer.daemon = True
         if existing_link is not None:
-            self._link = existing_link
             self._ask(existing_link)
         else:
-            self._timer.start()
-            self._link = RNS.Link(destination, self._established, self._closed)
+            self._open()
+
+    def _open(self) -> None:
+        self._timer.start()
+        self._link = RNS.Link(self._destination, self._established, self._closed)
 
     def _established(self, link: RNS.Link) -> None:
         self._timer.cancel()
-        self._on_link(link)
+        self._on_link(link, self._existing)
         # The other side answers only if it knows who asks.
         link.identify(self._identity)
         link.backchannel_identified = True  # As LXMF marks its own links.
         self._ask(link)
 
     def _ask(self, link: RNS.Link) -> None:
-        self._attempts += 1
+        if link is not self._existing:
+            self._attempts += 1
         sent = link.request(
             REQUEST_PATH,
             None,
@@ -67,11 +78,17 @@ class CapabilityQuery:
             timeout=(link.rtt or 0.0) * 6 + _ANSWER_TIMEOUT,
             max_response_size=MAX_ANSWER_BYTES,
         )
-        if sent is False:
+        if sent is not False:
+            return
+        if link is self._existing:
+            self._open()
+        else:
             self._finish(False, None)
 
     def _unanswered(self, link: RNS.Link) -> None:
-        if link.status != RNS.Link.ACTIVE:
+        if link is self._existing:
+            self._open()
+        elif link.status != RNS.Link.ACTIVE:
             self._finish(False, None)
         elif self._attempts < _ATTEMPTS:
             self._ask(link)
