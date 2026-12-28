@@ -27,6 +27,13 @@ class MessageUpdated:
 
 
 @dataclass(frozen=True, slots=True)
+class MessageDeleted:
+    """The user has deleted one message on this device."""
+
+    message: Message
+
+
+@dataclass(frozen=True, slots=True)
 class ConversationsChanged:
     """Contacts, previews or unread counters changed."""
 
@@ -83,6 +90,7 @@ class NetworkJoined:
 Event = (
     MessageAdded
     | MessageUpdated
+    | MessageDeleted
     | ConversationsChanged
     | GroupChanged
     | QuarantineChanged

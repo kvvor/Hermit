@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
-from hermit.models.message import DeliveryOutcome, IncomingMessage
+from hermit.models.message import DeliveryOutcome, IncomingMessage, Reference
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,11 +40,12 @@ class MessageTransport(Protocol):
         timestamp: float,
         on_outcome: Callable[[DeliveryOutcome], None],
         extension: Mapping[str, object] | None = None,
+        reply_to: Reference | None = None,
     ) -> str:
         """Hand a message to LXMF and return its protocol message id.
 
-        ``extension`` is an event of the Hermit protocol. ``on_outcome`` is called later, from
-        another thread.
+        ``extension`` is an event of the Hermit protocol. ``reply_to`` is transmitted in the
+        reply fields of LXMF. ``on_outcome`` is called later, from another thread.
         """
 
     def ask_capabilities(self, address: str, on_answer: Callable[[bool, object], None]) -> None:

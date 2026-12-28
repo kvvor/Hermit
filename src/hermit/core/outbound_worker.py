@@ -14,12 +14,12 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from hermit.core.capabilities import Capabilities
 from hermit.core.errors import HermitError
 from hermit.core.transport import MessageTransport
-from hermit.models.message import DeliveryOutcome, DeliveryStatus
+from hermit.models.message import DeliveryOutcome, DeliveryStatus, Reference
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,15 @@ class OutboundTimings:
 
 
 @dataclass(frozen=True, slots=True)
+class Alternative:
+    """What a program gets that does not support ``feature``."""
+
+    feature: str
+    text: str
+    extension: Mapping[str, object] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Outgoing:
     """One LXMF message for one recipient."""
 
@@ -67,8 +76,14 @@ class Outgoing:
     report: Report
     #: Event of the Hermit protocol.
     extension: Mapping[str, object] | None = None
+    #: Transmitted in the reply fields of LXMF.
+    reply_to: Reference | None = None
     #: Part of the Hermit protocol that the program of the recipient must understand.
     requires: str | None = None
+    #: Replaces the text, the extension and the reply if the program is too simple for them.
+    alternative: Alternative | None = None
+    #: Told whether the alternative is sent, before that happens.
+    on_form: Callable[[bool], None] | None = None
     #: Returns the reason if the message must not be sent any more. Asked until it is sent.
     refusal: Callable[[], str | None] | None = None
 
@@ -79,6 +94,8 @@ class _Job:
     attempt: int
     enqueued_at: float
     discovery_started_at: float | None = None
+    #: The program of the recipient was asked, but could not be reached.
+    asked_in_vain: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,17 +195,19 @@ class OutboundWorker:
         elif isinstance(item, _Answer):
             self._asked.discard(item.address)
             if not item.reached:
-                for job in self._jobs_that_need_an_answer(item.address):
-                    self._give_up(job, NOT_REACHED)
+                self._not_reached(item.address)
         for job in list(self._waiting.values()):
             self._advance(job, now)
 
-    def _jobs_that_need_an_answer(self, address: str) -> list[_Job]:
-        return [
-            job
-            for job in self._waiting.values()
-            if job.item.address == address and job.item.requires is not None
-        ]
+    def _not_reached(self, address: str) -> None:
+        """Nobody answered. Only what depends on the answer cannot be sent."""
+        for job in list(self._waiting.values()):
+            if job.item.address != address:
+                continue
+            job.asked_in_vain = True
+            required = job.item.requires
+            if required is not None and self._capabilities.supports(address, required) is None:
+                self._give_up(job, NOT_REACHED)
 
     def _advance(self, job: _Job, now: float) -> None:
         transport = self._transport
@@ -209,7 +228,7 @@ class OutboundWorker:
         address = job.item.address
         route = transport.route_info(address)
         if route.identity_known and route.hops is not None:
-            if self._is_understood(job, transport):
+            if self._is_understood(job, transport) and self._has_form(job, transport):
                 self._submit(job, transport)
             return
 
@@ -226,9 +245,47 @@ class OutboundWorker:
 
     def _is_understood(self, job: _Job, transport: MessageTransport) -> bool:
         """Check that the recipient can read the event. The answer may arrive later."""
-        feature, address = job.item.requires, job.item.address
+        feature = job.item.requires
         if feature is None:
             return True
+        supported = self._ask(job.item.address, feature, transport)
+        if supported is False:
+            self._give_up(job, UNSUPPORTED)
+        return bool(supported)
+
+    def _has_form(self, job: _Job, transport: MessageTransport) -> bool:
+        """Choose what the recipient can read. ``False`` while the answer is still missing.
+
+        If the program could not be asked, the message is sent anyway, so that it is not less
+        reliable than one without a choice.
+        """
+        item = job.item
+        alternative = item.alternative
+        if alternative is None:
+            return True
+        if job.asked_in_vain:
+            supported = self._capabilities.last_known(item.address, alternative.feature)
+        else:
+            answer = self._ask(item.address, alternative.feature, transport)
+            if answer is None:
+                return False
+            supported = answer
+        if item.on_form is not None:
+            item.on_form(not supported)
+        if supported:
+            job.item = replace(item, alternative=None)
+        else:
+            job.item = replace(
+                item,
+                text=alternative.text,
+                extension=alternative.extension,
+                reply_to=None,
+                alternative=None,
+            )
+        return True
+
+    def _ask(self, address: str, feature: str, transport: MessageTransport) -> bool | None:
+        """Return what is known about a program, and ask it if that is nothing."""
         supported = self._capabilities.supports(address, feature)
         if supported is None and address not in self._asked:
 
@@ -239,9 +296,7 @@ class OutboundWorker:
 
             self._asked.add(address)
             transport.ask_capabilities(address, on_answer)
-        if supported is False:
-            self._give_up(job, UNSUPPORTED)
-        return bool(supported)
+        return supported
 
     def _submit(self, job: _Job, transport: MessageTransport) -> None:
         item = job.item
@@ -255,7 +310,12 @@ class OutboundWorker:
 
         try:
             protocol_id = transport.submit(
-                item.address, item.text, item.timestamp, on_outcome, item.extension
+                item.address,
+                item.text,
+                item.timestamp,
+                on_outcome,
+                item.extension,
+                item.reply_to,
             )
         except HermitError as exc:
             self._report(item, DeliveryStatus.FAILED, exc.user_message)

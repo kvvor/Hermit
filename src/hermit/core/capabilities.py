@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable
 
 from hermit.core import protocol
+from hermit.core.protocol import NO_SUPPORT, REPLIES, Support
 from hermit.storage.repositories import PeerCapabilityRepository
 
 log = logging.getLogger(__name__)
@@ -38,11 +39,28 @@ class Capabilities:
             return None
         return supported
 
+    def last_known(self, address: str, feature: str) -> bool:
+        """The last answer, however old it is. Without one, support is not assumed."""
+        entry = self._repository.get(address)
+        return entry is not None and feature in entry[0].features
+
     def learn(self, address: str, answer: object) -> None:
         """Store the answer of another program. ``None`` means that it did not answer."""
         support = protocol.parse_support(answer)
+        if support.version == 0 and self.last_known(address, REPLIES):
+            # Only Hermit can answer. Whether another program uses the reply fields of LXMF is
+            # known from its messages.
+            support = Support(0, frozenset({REPLIES}))
         self._repository.save(address, support, self._clock())
         log.info("A program of another user supports Hermit protocol %d", support.version)
+
+    def uses_reply_fields(self, address: str) -> None:
+        """A message with the reply fields of LXMF has arrived, so the program knows them."""
+        # Without an earlier answer, everything else about the program stays unknown.
+        support, updated_at = self._repository.get(address) or (NO_SUPPORT, 0.0)
+        if REPLIES not in support.features:
+            features = support.features | {REPLIES}
+            self._repository.save(address, Support(support.version, features), updated_at)
 
     def used_by(self, address: str, feature: str) -> None:
         """An event of this kind has arrived, so an earlier denial is out of date.

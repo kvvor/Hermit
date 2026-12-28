@@ -14,13 +14,33 @@ from hermit.models.message import (
     Direction,
     GroupProgress,
     Message,
+    Original,
     ReceiptState,
+    Reference,
+    Reply,
+    ReplyForm,
 )
 from hermit.storage.database import Database
+from hermit.utils.quotes import excerpt
 
 _LOCAL_TIME = "COALESCE(received_at, created_at)"
-#: A message, and the numbers of its recipients if it was sent to a group.
-_MESSAGES = """
+#: More than a quotation needs, because a part of the text can be left out of it.
+_EXCERPT_CHARS = 1000
+#: The message that was answered. It is only looked for in the same conversation, and a group
+#: message is only found under its author. What a reply claims never leads anywhere else.
+_ORIGINAL_ID = """
+    CASE WHEN r.message_id IS NULL THEN NULL
+    WHEN m.logical_id IS NULL THEN (
+        SELECT d.id FROM messages d WHERE d.direction IN ('in', 'out')
+        AND d.protocol_message_id = r.original_id AND d.peer_address = m.peer_address
+        AND d.logical_id IS NULL LIMIT 1)
+    ELSE (
+        SELECT g.id FROM messages g WHERE g.peer_address = m.peer_address
+        AND g.sender_address IS r.original_sender AND g.logical_id = r.original_id LIMIT 1)
+    END
+"""
+#: A message, the numbers of its recipients if it was sent to a group, and what it answers.
+_MESSAGES = f"""
     SELECT m.*, CASE WHEN m.direction = 'out' AND m.logical_id IS NOT NULL THEN (
         SELECT json_array(
             COUNT(*),
@@ -28,9 +48,16 @@ _MESSAGES = """
             COALESCE(SUM(read_at IS NOT NULL), 0),
             COALESCE(SUM(delivery_status IN ('PENDING', 'DISCOVERING', 'SENDING')), 0))
         FROM message_recipients WHERE message_id = m.id
-    ) END AS progress
+    ) END AS progress,
+    r.original_id, r.original_sender, r.quote, r.form,
+    o.id AS o_id, o.direction AS o_direction, o.sender_address AS o_sender,
+    substr(o.content, 1, {_EXCERPT_CHARS}) AS o_excerpt, o.error_message AS o_note,
+    o.membership_revision AS o_revision
     FROM messages m
-"""
+    LEFT JOIN message_replies r ON r.message_id = m.id
+    LEFT JOIN messages o ON o.id = ({_ORIGINAL_ID})
+"""  # noqa: S608 - only constants of this module are interpolated
+_ORDER = "COALESCE(m.received_at, m.created_at)"
 
 
 class SettingsRepository:
@@ -142,15 +169,27 @@ class MessageRepository:
         now: float,
         logical_id: str | None = None,
         revision: int | None = None,
+        reply_to: Reference | None = None,
     ) -> Message:
-        """The last two values belong to group messages."""
-        row_id = self._db.insert(
-            "INSERT INTO messages (peer_address, direction, content, created_at, "
-            "delivery_status, is_read, logical_id, membership_revision) "
-            "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
-            (peer, Direction.OUTGOING, content, now, DeliveryStatus.PENDING, logical_id, revision),
-        )
-        message = self.get(row_id)
+        """``logical_id`` and ``revision`` belong to group messages."""
+        with self._db.transaction():
+            row_id = self._db.insert(
+                "INSERT INTO messages (peer_address, direction, content, created_at, "
+                "delivery_status, is_read, logical_id, membership_revision) "
+                "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+                (
+                    peer,
+                    Direction.OUTGOING,
+                    content,
+                    now,
+                    DeliveryStatus.PENDING,
+                    logical_id,
+                    revision,
+                ),
+            )
+            if reply_to is not None:
+                self._add_reference(row_id, reply_to)
+            message = self.get(row_id)
         assert message is not None
         return message
 
@@ -165,13 +204,43 @@ class MessageRepository:
         sender: str | None = None,
         logical_id: str | None = None,
         revision: int | None = None,
+        reply_to: Reference | None = None,
     ) -> Message | None:
         """Store an incoming message. Returns ``None`` if it is already stored.
 
-        The last three values belong to group messages.
+        ``sender``, ``logical_id`` and ``revision`` belong to group messages.
         """
+        with self._db.transaction():
+            row_id = self._insert_incoming(
+                protocol_id, peer, content, note, sent_at, received_at, sender, logical_id, revision
+            )
+            if row_id is None:
+                return None
+            if reply_to is not None:
+                self._add_reference(row_id, reply_to)
+            message = self.get(row_id)
+            assert message is not None
+            # A quotation is only kept as long as nobody can look at the original.
+            if message.reply is not None and message.reply.original is not None:
+                self._forget_quotes([row_id])
+                message = self.get(row_id)
+            self._forget_quotes([entry.id for entry in self.replies_to(message)])
+        return message
+
+    def _insert_incoming(
+        self,
+        protocol_id: str,
+        peer: str,
+        content: str,
+        note: str | None,
+        sent_at: float,
+        received_at: float,
+        sender: str | None,
+        logical_id: str | None,
+        revision: int | None,
+    ) -> int | None:
         try:
-            row_id = self._db.insert(
+            return self._db.insert(
                 "INSERT INTO messages (protocol_message_id, peer_address, direction, content, "
                 "created_at, received_at, error_message, sender_address, logical_id, "
                 "membership_revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -192,7 +261,6 @@ class MessageRepository:
             if self.has_incoming(protocol_id) or self._has_logical(peer, sender, logical_id):
                 return None
             raise
-        return self.get(row_id)
 
     def _has_logical(self, peer: str, sender: str | None, logical_id: str | None) -> bool:
         row = self._db.query_one(
@@ -270,18 +338,66 @@ class MessageRepository:
         """Return up to ``limit`` messages, oldest first, ending just before ``before``."""
         condition, parameters = "", [peer]
         if before is not None:
-            condition = f"AND ({_LOCAL_TIME}, id) < (?, ?)"
-            parameters += [before.local_time, before.id]
+            # The first comparison looks superfluous, but only that one can use the index.
+            condition = f"AND {_ORDER} <= ? AND ({_ORDER}, m.id) < (?, ?)"
+            parameters += [before.local_time, before.local_time, before.id]
         rows = self._db.query(
             f"{_MESSAGES} WHERE m.peer_address = ? {condition} "
-            f"ORDER BY {_LOCAL_TIME} DESC, id DESC LIMIT ?",
+            f"ORDER BY {_ORDER} DESC, m.id DESC LIMIT ?",
             (*parameters, limit),
         )
         return [_message(row) for row in reversed(rows)]
 
+    def page_after(self, peer: str, limit: int, after: Message) -> list[Message]:
+        """Return up to ``limit`` messages, oldest first, beginning just behind ``after``."""
+        rows = self._db.query(
+            f"{_MESSAGES} WHERE m.peer_address = ? AND {_ORDER} >= ? "
+            f"AND ({_ORDER}, m.id) > (?, ?) ORDER BY {_ORDER}, m.id LIMIT ?",
+            (peer, after.local_time, after.local_time, after.id, limit),
+        )
+        return [_message(row) for row in rows]
+
     def mark_read(self, peer: str) -> int:
         return self._db.execute(
             "UPDATE messages SET is_read = 1 WHERE peer_address = ? AND is_read = 0", (peer,)
+        )
+
+    # --- Replies ----------------------------------------------------------------------------------
+
+    def replies_to(self, message: Message, limit: int = 200) -> list[Message]:
+        """The answers to a message in its conversation."""
+        rows = self._db.query(
+            f"{_MESSAGES} WHERE r.original_id IN (?, ?) AND m.peer_address = ? "
+            "AND o.id = ? ORDER BY m.id DESC LIMIT ?",
+            (
+                message.logical_id,
+                message.protocol_message_id,
+                message.peer_address,
+                message.id,
+                limit,
+            ),
+        )
+        return [_message(row) for row in rows]
+
+    def set_reply_form(self, message_id: int, form: ReplyForm) -> None:
+        """Remember how a reply is transmitted. The first decision counts."""
+        self._db.execute(
+            "UPDATE message_replies SET form = ? WHERE message_id = ? AND form IS NULL",
+            (form, message_id),
+        )
+
+    def _add_reference(self, message_id: int, reference: Reference) -> None:
+        self._db.execute(
+            "INSERT INTO message_replies (message_id, original_id, original_sender, quote) "
+            "VALUES (?, ?, ?, ?)",
+            (message_id, reference.message_id, reference.sender_address, reference.quote),
+        )
+
+    def _forget_quotes(self, message_ids: Sequence[int]) -> None:
+        self._db.execute(
+            "UPDATE message_replies SET quote = NULL "
+            "WHERE message_id IN (SELECT value FROM json_each(?)) AND quote IS NOT NULL",
+            (json.dumps(list(message_ids)),),
         )
 
     # --- Read receipts ----------------------------------------------------------------------------
@@ -290,7 +406,7 @@ class MessageRepository:
         """Those of the incoming messages about whose receipt nothing was decided yet."""
         rows = self._db.query(
             f"{_MESSAGES} WHERE m.id IN (SELECT value FROM json_each(?)) "  # noqa: S608
-            "AND direction = 'in' AND receipt_state IS NULL ORDER BY id",
+            "AND m.direction = 'in' AND m.receipt_state IS NULL ORDER BY m.id",
             (json.dumps(list(message_ids)),),
         )
         return [_message(row) for row in rows]
@@ -330,6 +446,10 @@ class MessageRepository:
             "SELECT COUNT(*) AS n FROM messages WHERE peer_address = ? AND is_read = 0", (peer,)
         )
         return row["n"] if row else 0
+
+    def delete(self, message_id: int) -> bool:
+        """Delete one message. Answers to it stay, and nothing of its text stays in them."""
+        return self._db.execute("DELETE FROM messages WHERE id = ?", (message_id,)) > 0
 
     def delete_conversation(self, peer: str) -> int:
         return self._db.execute("DELETE FROM messages WHERE peer_address = ?", (peer,))
@@ -604,4 +724,23 @@ def _message(row: sqlite3.Row) -> Message:
         logical_id=row["logical_id"],
         membership_revision=row["membership_revision"],
         progress=GroupProgress(*json.loads(row["progress"])) if row["progress"] else None,
+        reply=_reply(row) if row["original_id"] is not None else None,
+    )
+
+
+def _reply(row: sqlite3.Row) -> Reply:
+    original = None
+    if row["o_id"] is not None:
+        original = Original(
+            id=row["o_id"],
+            is_outgoing=row["o_direction"] == Direction.OUTGOING,
+            sender_address=row["o_sender"],
+            excerpt=excerpt(row["o_excerpt"]),
+            note=row["o_note"] if row["o_direction"] == Direction.INCOMING else None,
+            membership_revision=row["o_revision"],
+        )
+    return Reply(
+        reference=Reference(row["original_id"], row["original_sender"], row["quote"]),
+        original=original,
+        form=ReplyForm(row["form"]) if row["form"] else None,
     )

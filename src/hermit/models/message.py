@@ -34,6 +34,51 @@ class ReceiptState(StrEnum):
     QUEUED = "queued"
 
 
+class ReplyForm(StrEnum):
+    """How a direct reply was transmitted. It is part of the LXMF id, so it is never changed."""
+
+    #: The reply fields of LXMF.
+    FIELDS = "fields"
+    #: A quotation in front of the text, for programs that do not know these fields.
+    TEXT = "text"
+
+
+@dataclass(frozen=True, slots=True)
+class Reference:
+    """Names the message that another one answers. It is only valid within one conversation."""
+
+    #: LXMF id of a direct message, or the random id of a group message.
+    message_id: str
+    #: Author of a group message. ``None`` for this profile, and always for direct messages.
+    sender_address: str | None = None
+    #: What the author of the reply claims that the original says. Nobody has checked it.
+    quote: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Original:
+    """A message that was answered, as it is stored on this device."""
+
+    id: int
+    is_outgoing: bool
+    sender_address: str | None
+    #: The beginning of the content.
+    excerpt: str
+    #: Remark of Hermit about a message without readable text.
+    note: str | None
+    membership_revision: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    """What a message answers."""
+
+    reference: Reference
+    #: ``None`` if the original is not in the same conversation on this device.
+    original: Original | None
+    form: ReplyForm | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class Message:
     """A stored message. All timestamps are UTC epoch seconds."""
@@ -60,10 +105,40 @@ class Message:
     membership_revision: int | None = None
     #: How many members have got an outgoing group message.
     progress: "GroupProgress | None" = None
+    reply: Reply | None = None
 
     @property
     def is_outgoing(self) -> bool:
         return self.direction is Direction.OUTGOING
+
+    @property
+    def shared_id(self) -> str | None:
+        """The id by which all participants know this message, if it has one already."""
+        return self.logical_id or self.protocol_message_id
+
+    @property
+    def is_under_way(self) -> bool:
+        """Hermit is still trying to deliver it."""
+        if self.progress is not None:
+            return self.progress.pending > 0
+        return self.delivery_status in (
+            DeliveryStatus.PENDING,
+            DeliveryStatus.DISCOVERING,
+            DeliveryStatus.SENDING,
+        )
+
+    @property
+    def can_be_answered(self) -> bool:
+        """An answer only makes sense if others can have the message."""
+        if self.shared_id is None:
+            return False
+        if self.progress is not None:
+            return self.progress.failed < self.progress.total
+        return self.delivery_status not in (
+            DeliveryStatus.PENDING,
+            DeliveryStatus.DISCOVERING,
+            DeliveryStatus.FAILED,
+        )
 
     @property
     def local_time(self) -> float:
@@ -140,6 +215,8 @@ class IncomingMessage:
     raw: bytes
     #: Data of the Hermit extension, not checked. ``None`` for an ordinary message.
     extension: object | None = None
+    #: From the reply fields of LXMF. Only the form was checked.
+    reply: Reference | None = None
 
 
 class DeliveryOutcome(StrEnum):

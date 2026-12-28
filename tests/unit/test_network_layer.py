@@ -20,6 +20,7 @@ from hermit.network.controller import AnnouncePolicy
 from hermit.network.network_config import LAN_INTERFACE, TCP_INTERFACE, NetworkConfig
 from hermit.network.network_config import render_reticulum_config as render
 from hermit.utils.logging_config import redact
+from hermit.utils.quotes import MAX_QUOTE_CHARS
 from hermit.utils.validation import validate_host, validate_port
 
 
@@ -329,3 +330,35 @@ def test_router_listens_on_its_links_before_it_identifies_itself(monkeypatch):
     )
     router.process_outbound()
     assert ready == [True]
+
+
+# --- Reply fields ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({0x30: b"\x01" * 32, 0x31: "Привет 🌲".encode()}, ("01" * 32, "Привет 🌲")),
+        ({0x30: b"\x01" * 32}, ("01" * 32, None)),
+        ({0x30: b"\x01" * 32, 0x31: 17}, ("01" * 32, None)),
+        ({0x30: b"\x01" * 32, 0x31: b"\xff\xfe"}, ("01" * 32, None)),
+        ({0x30: b"\x01" * 32, 0x31: b"> older\n\nown\ntext"}, ("01" * 32, "own text")),
+        ({0x30: b"\x01" * 16, 0x31: b"too short an id"}, None),
+        ({0x30: "01" * 32}, None),
+        ({0x30: None}, None),
+        ({0x31: b"a quotation alone"}, None),
+        ({0x99: b"something unknown"}, None),
+    ],
+)
+def test_reply_fields_are_untrusted(fields, expected):
+    """An unusable reference never hides the message."""
+    result = lxmf_service._to_incoming(lxmf_message(fields=fields))
+    assert result.text == "text" and result.extension is None
+    found = (result.reply.message_id, result.reply.quote) if result.reply else None
+    assert found == expected
+
+
+def test_huge_quotation_is_shortened():
+    fields = {0x30: b"\x01" * 32, 0x31: "ж".encode() * 1_000_000}
+    result = lxmf_service._to_incoming(lxmf_message(fields=fields))
+    assert len(result.reply.quote) == MAX_QUOTE_CHARS

@@ -4,6 +4,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from hermit.config.settings import MessagePolicy
 from hermit.core.errors import ValidationError
@@ -12,10 +13,12 @@ from hermit.core.events import (
     Event,
     InvalidMessageRejected,
     MessageAdded,
+    MessageDeleted,
     MessageUpdated,
     QuarantineChanged,
 )
-from hermit.core.outbound_worker import OutboundWorker, Outgoing
+from hermit.core.outbound_worker import Alternative, OutboundWorker, Outgoing
+from hermit.core.protocol import REPLIES
 from hermit.core.transport import MessageTransport, RouteInfo
 from hermit.models.contact import ContactState
 from hermit.models.message import (
@@ -23,6 +26,8 @@ from hermit.models.message import (
     DeliveryStatus,
     IncomingMessage,
     Message,
+    Reference,
+    ReplyForm,
     SignatureState,
 )
 from hermit.storage.database import Database
@@ -32,18 +37,33 @@ from hermit.storage.repositories import (
     MessageRepository,
     QuarantineRepository,
 )
+from hermit.utils.quotes import limit_bytes, quotation
 from hermit.utils.validation import short_address, validate_message_text
 
 log = logging.getLogger(__name__)
 
 NOT_SENT_BEFORE_EXIT = "Hermit was closed before this message was sent."
 UNKNOWN_AFTER_EXIT = "Hermit was closed before the delivery was confirmed."
+CANNOT_ANSWER = "You cannot reply to this message, because nobody else has it."
+ORIGINAL_IS_GONE = "The message that you want to answer no longer exists."
+STILL_UNDER_WAY = "This message is still being sent. Wait until that has ended."
+#: Quoted instead of a message without text.
+NO_TEXT = "[no text]"
 
 # Limits that stop strangers from filling the database.
 MAX_REQUESTS = 200
 MAX_QUARANTINED = 200
 MAX_QUARANTINED_PER_SOURCE = 20
 QUARANTINE_SECONDS = 30 * 24 * 60 * 60
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryWindow:
+    """A part of a conversation, oldest first."""
+
+    messages: list[Message]
+    has_earlier: bool
+    has_later: bool
 
 
 class MessagingService:
@@ -59,6 +79,7 @@ class MessagingService:
         outbound: OutboundWorker,
         on_protocol_event: Callable[[IncomingMessage, float], None],
         publish: Callable[[Event], None],
+        uses_reply_fields: Callable[[str], None] = lambda _address: None,
     ) -> None:
         self._db = database
         self._contacts = contacts
@@ -73,6 +94,8 @@ class MessagingService:
         self._outbound = outbound
         #: Gets verified messages with the Hermit extension, and the time of their arrival.
         self._on_protocol_event = on_protocol_event
+        #: Gets the author of every message with the reply fields of LXMF.
+        self._uses_reply_fields = uses_reply_fields
 
     # --- Lifecycle ----------------------------------------------------------------------------
 
@@ -102,15 +125,33 @@ class MessagingService:
 
     # --- Outgoing -------------------------------------------------------------------------------
 
-    def send(self, peer_address: str, text: str) -> Message:
-        """Store a message and queue it. Returns at once; progress arrives as events."""
+    def send(self, peer_address: str, text: str, reply_to: int | None = None) -> Message:
+        """Store a message and queue it. Returns at once; progress arrives as events.
+
+        ``reply_to`` is the number of a message in the same conversation.
+        """
         content = validate_message_text(text)
         self._require_contact(peer_address)
-        message = self._messages.add_outgoing(peer_address, content, time.time())
+        with self._db.transaction():
+            reference = None
+            if reply_to is not None:
+                reference = Reference(self.answerable(peer_address, reply_to))
+            message = self._messages.add_outgoing(
+                peer_address, content, time.time(), reply_to=reference
+            )
         self._publish(MessageAdded(message))
         self._publish(ConversationsChanged())
         self._outbound.enqueue(self.delivery_of(message))
         return message
+
+    def answerable(self, conversation: str, message_id: int) -> str:
+        """Return the shared id of a message in this conversation, or explain what is wrong."""
+        original = self._messages.get(message_id)
+        if original is None or original.peer_address != conversation:
+            raise ValidationError(ORIGINAL_IS_GONE)
+        if not original.can_be_answered or original.shared_id is None:
+            raise ValidationError(CANNOT_ANSWER)
+        return original.shared_id
 
     def send_first(self, peer_address: str, text: str) -> Message:
         """Write to somebody who is not a contact yet, for example from the list of discoveries.
@@ -147,13 +188,40 @@ class MessagingService:
             if updated is not None:
                 self._publish(MessageUpdated(updated))
 
-        return Outgoing(
+        plain = Outgoing(
             key=("message", message.id),
             address=message.peer_address,
             text=message.content,
             timestamp=message.created_at,
             report=report,
         )
+        return plain if message.reply is None else self._as_reply(message, plain)
+
+    def _as_reply(self, message: Message, plain: Outgoing) -> Outgoing:
+        """Add what the message answers.
+
+        The names of contacts are private, so the text for other programs does not contain the
+        name of the author. With only two people it is clear enough.
+        """
+        assert message.reply is not None
+        reference, original = message.reply.reference, message.reply.original
+        # The user may have deleted the original before another attempt. Then it is not quoted.
+        quote, as_text = None, message.content
+        if original is not None:
+            quote = limit_bytes(original.excerpt) or None
+            as_text = quotation(original.excerpt or NO_TEXT, None, message.content)
+        with_fields = replace(plain, reply_to=Reference(reference.message_id, quote=quote))
+        match message.reply.form:
+            case ReplyForm.FIELDS:
+                return with_fields
+            case ReplyForm.TEXT:
+                return replace(plain, text=as_text)
+
+        def decided(is_simple: bool) -> None:
+            form = ReplyForm.TEXT if is_simple else ReplyForm.FIELDS
+            self._messages.set_reply_form(message.id, form)
+
+        return replace(with_fields, alternative=Alternative(REPLIES, as_text), on_form=decided)
 
     def _require_contact(self, address: str) -> None:
         contact = self._contacts.by_address(address)
@@ -196,6 +264,8 @@ class MessagingService:
         address = incoming.source_address
         if not self.is_welcome(address):
             return
+        if incoming.reply is not None:
+            self._uses_reply_fields(address)
         with self._db.transaction():
             if self._contacts.by_address(address) is None:
                 if self._contacts.count_strangers() >= MAX_REQUESTS:
@@ -216,12 +286,19 @@ class MessagingService:
                 note=incoming.note,
                 sent_at=incoming.sent_at if incoming.sent_at is not None else received_at,
                 received_at=received_at,
+                reply_to=incoming.reply,
             )
         if message is None:
             log.info("Ignored a duplicate message")
             return
         log.info("Message %d received", message.id)
+        self.publish_added(message)
+
+    def publish_added(self, message: Message) -> None:
+        """Announce an incoming message, and that earlier answers to it can now show it."""
         self._publish(MessageAdded(message))
+        for reply in self._messages.replies_to(message):
+            self._publish(MessageUpdated(reply))
         self._publish(ConversationsChanged())
 
     def is_welcome(self, address: str) -> bool:
@@ -295,6 +372,47 @@ class MessagingService:
 
     def history(self, peer: str, limit: int, before: Message | None = None) -> list[Message]:
         return self._messages.page(peer, limit, before)
+
+    def history_after(self, peer: str, limit: int, after: Message) -> list[Message]:
+        return self._messages.page_after(peer, limit, after)
+
+    def message(self, message_id: int) -> Message | None:
+        return self._messages.get(message_id)
+
+    def history_around(self, peer: str, message_id: int, limit: int) -> HistoryWindow | None:
+        """A part of the conversation with this message about in the middle, oldest first.
+
+        ``None`` if the message is not in this conversation.
+        """
+        message = self._messages.get(message_id)
+        if message is None or message.peer_address != peer:
+            return None
+        half = limit // 2
+        # One more than needed shows whether there are others.
+        before = self._messages.page(peer, half + 1, message)
+        after = self._messages.page_after(peer, half + 1, message)
+        return HistoryWindow(
+            [*before[-half:], message, *after[:half]],
+            has_earlier=len(before) > half,
+            has_later=len(after) > half,
+        )
+
+    def delete(self, message_id: int) -> None:
+        """Delete one message on this device. Nobody else is told, and their copies stay."""
+        with self._db.transaction():
+            message = self._messages.get(message_id)
+            if message is None:
+                return
+            if message.is_under_way:
+                raise ValidationError(STILL_UNDER_WAY)
+            replies = self._messages.replies_to(message)
+            self._messages.delete(message_id)
+        self._publish(MessageDeleted(message))
+        for reply in replies:
+            updated = self._messages.get(reply.id)
+            if updated is not None:
+                self._publish(MessageUpdated(updated))
+        self._publish(ConversationsChanged())
 
     def mark_read(self, peer: str) -> None:
         if self._messages.mark_read(peer):

@@ -8,16 +8,25 @@ copies have the same random id, so every program shows one message.
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import replace
 
 from hermit.core import protocol
 from hermit.core.contact_service import ContactService
 from hermit.core.errors import ValidationError
 from hermit.core.events import ConversationsChanged, Event, MessageAdded, MessageUpdated
 from hermit.core.group_service import GroupService, new_id
-from hermit.core.outbound_worker import OutboundWorker, Outgoing
-from hermit.core.protocol import GROUPS, GroupMessage
+from hermit.core.messaging_service import NO_TEXT, MessagingService
+from hermit.core.outbound_worker import Alternative, OutboundWorker, Outgoing
+from hermit.core.protocol import GROUPS, REPLIES, GroupMessage, GroupReference
 from hermit.models.group import Group, GroupMember, GroupState, MemberState, group_id_of
-from hermit.models.message import DeliveryStatus, IncomingMessage, Message, MessageRecipient
+from hermit.models.message import (
+    DeliveryStatus,
+    IncomingMessage,
+    Message,
+    MessageRecipient,
+    Original,
+    Reference,
+)
 from hermit.storage.database import Database
 from hermit.storage.group_repository import (
     GroupRepository,
@@ -26,6 +35,7 @@ from hermit.storage.group_repository import (
     RecipientRepository,
 )
 from hermit.storage.repositories import MessageRepository
+from hermit.utils.quotes import limit_bytes, quotation
 from hermit.utils.validation import validate_message_text
 
 log = logging.getLogger(__name__)
@@ -42,6 +52,8 @@ UNCERTAIN = (
 )
 NOT_A_MEMBER = "No longer a member of this group."
 BLOCKED = "You have blocked this user."
+#: Quoted for a member who has joined after the original was written.
+NOT_FOR_NEW_MEMBERS = "[a message from before you joined]"
 
 # Limits that stop others from filling the database with messages that cannot be shown yet.
 MAX_HELD = 200
@@ -67,6 +79,7 @@ class GroupMessages:
         held: HeldMessageRepository,
         service: GroupService,
         contacts: ContactService,
+        messaging: MessagingService,
         outbound: OutboundWorker,
         publish: Callable[[Event], None],
         clock: Callable[[], float] = time.time,
@@ -78,6 +91,7 @@ class GroupMessages:
         self._held = held
         self._service = service
         self._contacts = contacts
+        self._messaging = messaging
         self._outbound = outbound
         self._publish = publish
         self._clock = clock
@@ -101,15 +115,24 @@ class GroupMessages:
             return UNCERTAIN
         return None if self._others(group) else NOBODY
 
-    def send(self, group_id: str, text: str) -> Message:
-        """Store one message and queue it for every member who belongs to the group now."""
+    def send(self, group_id: str, text: str, reply_to: int | None = None) -> Message:
+        """Store one message and queue it for every member who belongs to the group now.
+
+        ``reply_to`` is the number of a message of this group.
+        """
         content = validate_message_text(text)
         with self._db.transaction():
             obstacle, group = self.obstacle(group_id), self._groups.get(group_id)
             if obstacle is not None or group is None:
                 raise ValidationError(obstacle or NOT_JOINED)
+            reference = None
+            if reply_to is not None:
+                shared_id = self._messaging.answerable(group.conversation, reply_to)
+                original = self._messages.get(reply_to)
+                assert original is not None
+                reference = Reference(shared_id, original.sender_address)
             message = self._messages.add_outgoing(
-                group.conversation, content, self._clock(), new_id(), group.revision
+                group.conversation, content, self._clock(), new_id(), group.revision, reference
             )
             names = self._service.names(group_id)
             for member in self._others(group):
@@ -182,17 +205,53 @@ class GroupMessages:
             if self._recipients.set_status(recipient.id, status, error, protocol_id, now):
                 self._publish_update(message.id)
 
-        return Outgoing(
+        event = GroupMessage(group_id, message.logical_id, message.membership_revision)
+        plain = Outgoing(
             key=("recipient", recipient.id),
             address=recipient.address,
             text=message.content,
             timestamp=message.created_at,
             report=report,
-            extension=protocol.encode(
-                GroupMessage(group_id, message.logical_id, message.membership_revision)
-            ),
+            extension=protocol.encode(event),
             requires=GROUPS,
             refusal=lambda: self._refusal(group_id, recipient.address),
+        )
+        if message.reply is None:
+            return plain
+        reference, original = message.reply.reference, message.reply.original
+        author = reference.sender_address or self._service.own_address
+        quote, name, as_text = None, None, message.content
+        if original is not None and self._had_original(group_id, recipient.address, original):
+            quote = original.excerpt or NO_TEXT
+            # The name that the group knows. The own name for a contact is nobody's business.
+            member = self._groups.member(group_id, author)
+            name = member.display_name if member is not None else None
+        if original is not None:
+            as_text = quotation(quote or NOT_FOR_NEW_MEMBERS, name, message.content)
+        shown = limit_bytes(quote) if quote is not None else None
+        reply_to = GroupReference(reference.message_id, author, shown)
+        return replace(
+            plain,
+            extension=protocol.encode(replace(event, reply_to=reply_to)),
+            # The members get the same message, so its id and not its form tells them apart.
+            alternative=Alternative(REPLIES, as_text, plain.extension),
+        )
+
+    def _had_original(self, group_id: str, address: str, original: Original) -> bool:
+        """True if somebody belonged to the group when a message was written.
+
+        Others get the reference without a quotation: the message was never meant for them.
+        """
+        if original.is_outgoing:
+            recipients = self._recipients.of_message(original.id)
+            if all(recipient.address != address for recipient in recipients):
+                return False
+        member = self._groups.member(group_id, address)
+        return (
+            member is not None
+            and member.added_revision is not None
+            and original.membership_revision is not None
+            and member.added_revision <= original.membership_revision
         )
 
     def _publish_update(self, message_id: int) -> None:
@@ -218,6 +277,7 @@ class GroupMessages:
             note=incoming.note,
             sent_at=incoming.sent_at if incoming.sent_at is not None else received_at,
             received_at=received_at,
+            **self._reference_of(event),
         )
         with self._db.transaction():
             group = self._groups.get(event.group_id)
@@ -235,6 +295,18 @@ class GroupMessages:
         if is_active and self._is_member(event.group_id, source):
             self._service.heard_of(event.group_id, event.revision)
         self._service.request_state(event.group_id)
+
+    def _reference_of(self, event: GroupMessage) -> dict[str, str | None]:
+        """The own messages have no author in the database."""
+        reference = event.reply_to
+        if reference is None or reference.message_id == event.message_id:
+            return {}
+        is_own = self._service.is_own_address(reference.author_address)
+        return {
+            "reply_id": reference.message_id,
+            "reply_sender": None if is_own else reference.author_address,
+            "reply_quote": reference.quote,
+        }
 
     def release(self, group_id: str) -> None:
         """The members were confirmed, or the group has ended. Look at the held messages."""
@@ -279,10 +351,10 @@ class GroupMessages:
             sender=received.sender_address,
             logical_id=received.logical_id,
             revision=received.revision,
+            reply_to=received.reply_to,
         )
         if message is None:
             log.info("Ignored a duplicate group message")
             return
         log.info("Group message %d received", message.id)
-        self._publish(MessageAdded(message))
-        self._publish(ConversationsChanged())
+        self._messaging.publish_added(message)

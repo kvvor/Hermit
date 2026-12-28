@@ -10,7 +10,7 @@ from hermit.config.paths import AppPaths
 from hermit.config.settings import MessagePolicy, SettingsService
 from hermit.core.errors import StorageError
 from hermit.models.contact import ContactState
-from hermit.models.message import DeliveryStatus
+from hermit.models.message import DeliveryStatus, Reference
 from hermit.models.network_profile import (
     PUBLIC_PROFILE_ID,
     AccessMode,
@@ -289,6 +289,30 @@ def test_profile_of_0_2_keeps_its_data_and_its_visible_name(tmp_path):
     after = dump(file)
     assert after["messages"] == before["messages"] and after["contacts"] == before["contacts"]
     assert dump(backup_file(file, 2)) == before
+
+
+def test_messages_of_0_3_stay_valid_and_need_no_reference(tmp_path):
+    file = tmp_path / "hermit.db"
+    legacy.create_database(file, {"lxmf_address": "ab" * 16})
+    old = sqlite3.connect(file)
+    for statement in (*migrations.MIGRATIONS[1], *migrations.MIGRATIONS[2]):
+        old.execute(statement)
+    old.execute("PRAGMA user_version = 3")
+    old.commit()
+    old.close()
+    before = dump(file)
+    database = Database(file)
+    repository = MessageRepository(database)
+    messages = repository.page(ALICE, 10)
+    assert len(messages) == 5 and all(message.reply is None for message in messages)
+    # The old messages can be answered at once.
+    answer = repository.add_outgoing(ALICE, "answer", 300.0, reply_to=Reference("m1"))
+    assert answer.reply.original.id == messages[0].id
+    database.execute("DELETE FROM messages WHERE id = ?", (answer.id,))
+    assert database.query("SELECT * FROM message_replies") == []
+    database.close()
+    assert dump(file)["messages"] == before["messages"]
+    assert dump(backup_file(file, 3)) == before
 
 
 def test_new_profile_does_not_announce_its_name(tmp_path):

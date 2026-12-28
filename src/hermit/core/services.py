@@ -22,6 +22,7 @@ from hermit.core.messaging_service import (
 from hermit.core.outbound_worker import OutboundTimings, OutboundWorker
 from hermit.core.protocol import (
     GROUPS,
+    REPLIES,
     GroupAccept,
     GroupClosed,
     GroupDecline,
@@ -101,6 +102,19 @@ class Services:
             publish,
             now,
         )
+        self.messaging = MessagingService(
+            database,
+            contacts,
+            messages,
+            QuarantineRepository(database),
+            blocked,
+            lambda: settings().message_policy,
+            self.groups.shares_group_with,
+            self.outbound,
+            self._handle_event,
+            publish,
+            self.capabilities.uses_reply_fields,
+        )
         self.group_messages = GroupMessages(
             database,
             groups,
@@ -109,6 +123,7 @@ class Services:
             HeldMessageRepository(database),
             self.groups,
             self.contacts,
+            self.messaging,
             self.outbound,
             publish,
             now,
@@ -124,18 +139,6 @@ class Services:
             lambda: settings().send_read_receipts,
             publish,
             now,
-        )
-        self.messaging = MessagingService(
-            database,
-            contacts,
-            messages,
-            QuarantineRepository(database),
-            blocked,
-            lambda: settings().message_policy,
-            self.groups.shares_group_with,
-            self.outbound,
-            self._handle_event,
-            publish,
         )
 
     # --- Lifecycle --------------------------------------------------------------------------------
@@ -191,6 +194,8 @@ class Services:
                 self.receipts.handle(source, event)
                 return
             case GroupMessage():
+                if event.reply_to is not None:
+                    self.capabilities.used_by(source, REPLIES)
                 self.group_messages.handle(incoming, event, received_at)
             case GroupReadReceipt():
                 self.receipts.handle_group(source, event)

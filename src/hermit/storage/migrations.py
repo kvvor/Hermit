@@ -258,8 +258,30 @@ _V3 = (
     """,
 )
 
+_V4 = (
+    # What a message answers. The original is looked up in the same conversation whenever it is
+    # shown, so its content is not stored twice.
+    """
+    CREATE TABLE message_replies (
+        message_id      INTEGER PRIMARY KEY REFERENCES messages (id) ON DELETE CASCADE,
+        -- LXMF id of a direct message, or the id of a group message.
+        original_id     TEXT NOT NULL,
+        -- Author of a group message. NULL for this profile, and always for direct messages.
+        original_sender TEXT,
+        -- What the author of a received reply claims. Only kept while the original is missing.
+        quote           TEXT,
+        -- How an outgoing direct reply was transmitted. All attempts have to be the same.
+        form            TEXT CHECK (form IN ('fields', 'text'))
+    )
+    """,
+    "CREATE INDEX idx_replies_original ON message_replies (original_id)",
+    "ALTER TABLE held_group_messages ADD COLUMN reply_id TEXT",
+    "ALTER TABLE held_group_messages ADD COLUMN reply_sender TEXT",
+    "ALTER TABLE held_group_messages ADD COLUMN reply_quote TEXT",
+)
+
 #: Messages, contacts, groups and settings of one network profile.
-MIGRATIONS: tuple[tuple[str, ...], ...] = (_V1, _V2, _V3)
+MIGRATIONS: tuple[tuple[str, ...], ...] = (_V1, _V2, _V3, _V4)
 LATEST_VERSION = len(MIGRATIONS)
 
 _REGISTRY_V1 = (

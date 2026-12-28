@@ -121,6 +121,10 @@ class GroupService:
     def is_owner(self, group: Group) -> bool:
         return group.owner_address == self._own_address
 
+    @property
+    def own_address(self) -> str:
+        return self._own_address
+
     def is_own_address(self, address: str) -> bool:
         return address == self._own_address
 

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from hermit.models.group import Group, GroupMember, GroupState, MemberRole, MemberState
-from hermit.models.message import DeliveryStatus, MessageRecipient
+from hermit.models.message import DeliveryStatus, MessageRecipient, Reference
 from hermit.storage.database import Database
 
 
@@ -115,6 +115,15 @@ class HeldMessage:
     note: str | None
     sent_at: float
     received_at: float
+    reply_id: str | None = None
+    reply_sender: str | None = None
+    reply_quote: str | None = None
+
+    @property
+    def reply_to(self) -> Reference | None:
+        if self.reply_id is None:
+            return None
+        return Reference(self.reply_id, self.reply_sender, self.reply_quote)
 
 
 class HeldMessageRepository:
@@ -125,8 +134,8 @@ class HeldMessageRepository:
         """``message.id`` is ignored. Returns ``False`` if the message is already there."""
         changed = self._db.execute(
             "INSERT INTO held_group_messages (group_id, sender_address, protocol_message_id, "
-            "logical_id, revision, content, note, sent_at, received_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+            "logical_id, revision, content, note, sent_at, received_at, reply_id, reply_sender, "
+            "reply_quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
             (
                 message.group_id,
                 message.sender_address,
@@ -137,6 +146,9 @@ class HeldMessageRepository:
                 message.note,
                 message.sent_at,
                 message.received_at,
+                message.reply_id,
+                message.reply_sender,
+                message.reply_quote,
             ),
         )
         return changed > 0

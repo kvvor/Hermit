@@ -13,10 +13,10 @@ from RNS.Interfaces.TCPInterface import TCPClientInterface
 
 from hermit.core.errors import NetworkError
 from hermit.core.identity_service import LXMF_DELIVERY_ASPECT, delivery_address
-from hermit.core.protocol import NAMESPACE
+from hermit.core.protocol import LXMF_ID_BYTES, MAX_QUOTE_CHARS_READ, NAMESPACE, read_quote
 from hermit.core.transport import RouteInfo
 from hermit.models.discovery import AnnouncedPeer
-from hermit.models.message import DeliveryOutcome, IncomingMessage, SignatureState
+from hermit.models.message import DeliveryOutcome, IncomingMessage, Reference, SignatureState
 from hermit.network.capability_query import REQUEST_PATH, CapabilityQuery
 from hermit.network.outbound_interface import OutboundInterface
 from hermit.utils.text import clean_single_line
@@ -184,17 +184,22 @@ class LxmfService:
         timestamp: float,
         on_outcome: Callable[[DeliveryOutcome], None],
         extension: Mapping[str, object] | None = None,
+        reply_to: Reference | None = None,
     ) -> str:
         router, source = self._require()
-        fields = None
+        fields: dict[int, object] = {}
         if extension is not None:
             fields = {LXMF.FIELD_CUSTOM_TYPE: NAMESPACE, LXMF.FIELD_CUSTOM_DATA: dict(extension)}
+        if reply_to is not None:
+            fields[LXMF.FIELD_REPLY_TO] = bytes.fromhex(reply_to.message_id)
+            if reply_to.quote:
+                fields[LXMF.FIELD_REPLY_QUOTE] = reply_to.quote.encode("utf-8")
         message = LXMF.LXMessage(
             self._destination_of(address),
             source,
             text,
             title="",
-            fields=fields,
+            fields=fields or None,
             desired_method=LXMF.LXMessage.DIRECT,
         )
         # LXMF derives the message id from the content and this timestamp. Keeping it for
@@ -455,7 +460,20 @@ def _to_incoming(message: LXMF.LXMessage) -> IncomingMessage:
         signature=signature,
         raw=bytes(message.packed),
         extension=_extension(fields),
+        reply=_reply(fields),
     )
+
+
+def _reply(fields: dict) -> Reference | None:
+    """What the message answers. If the reference is unusable, only the reference is ignored."""
+    original = fields.get(LXMF.FIELD_REPLY_TO)
+    if not isinstance(original, bytes) or len(original) != LXMF_ID_BYTES:
+        return None
+    quote = fields.get(LXMF.FIELD_REPLY_QUOTE)
+    if isinstance(quote, bytes):
+        # Cut first, because other programs may quote the complete original.
+        quote = quote[: 4 * MAX_QUOTE_CHARS_READ].decode("utf-8", "ignore")
+    return Reference(original.hex(), quote=read_quote(quote))
 
 
 def _extension(fields: dict) -> object | None:

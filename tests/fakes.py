@@ -14,7 +14,7 @@ from hermit.core import services as core_services
 from hermit.core.messaging_service import MessagingService
 from hermit.core.outbound_worker import OutboundTimings
 from hermit.core.transport import RouteInfo
-from hermit.models.message import DeliveryOutcome, IncomingMessage, SignatureState
+from hermit.models.message import DeliveryOutcome, IncomingMessage, Reference, SignatureState
 from hermit.network.network_config import NetworkConfig
 from hermit.storage.database import Database
 from hermit.storage.repositories import (
@@ -37,15 +37,23 @@ class Submission:
     timestamp: float
     report: Callable[[DeliveryOutcome], None]
     extension: dict | None = None
+    reply_to: Reference | None = None
 
     @property
     def event(self) -> protocol.Event:
         return protocol.parse(self.extension)
 
 
-def protocol_id(address: str, text: str, timestamp: float, extension: object = None) -> str:
-    """Like LXMF: the same content at the same time has the same id."""
-    return hashlib.sha256(repr((address, text, timestamp, extension)).encode()).hexdigest()
+def protocol_id(
+    address: str,
+    text: str,
+    timestamp: float,
+    extension: object = None,
+    reply_to: Reference | None = None,
+) -> str:
+    """Like LXMF: the same content and fields at the same time have the same id."""
+    content = (address, text, timestamp, extension, reply_to)
+    return hashlib.sha256(repr(content).encode()).hexdigest()
 
 
 @dataclass
@@ -74,11 +82,13 @@ class FakeTransport:
     def request_path(self, address: str) -> None:
         self.path_requests.append(address)
 
-    def submit(self, address, text, timestamp, on_outcome, extension=None) -> str:
+    def submit(self, address, text, timestamp, on_outcome, extension=None, reply_to=None) -> str:
         if self.submit_error is not None:
             raise self.submit_error
-        self.submissions.append(Submission(address, text, timestamp, on_outcome, extension))
-        return protocol_id(address, text, timestamp, extension)
+        self.submissions.append(
+            Submission(address, text, timestamp, on_outcome, extension, reply_to)
+        )
+        return protocol_id(address, text, timestamp, extension, reply_to)
 
     def ask_capabilities(self, address, on_answer) -> None:
         self.questions.append(address)
@@ -105,6 +115,7 @@ def incoming(
     note: str | None = None,
     raw: bytes = b"raw",
     extension: object = None,
+    reply: Reference | None = None,
 ) -> IncomingMessage:
     return IncomingMessage(
         source_address=source,
@@ -115,6 +126,7 @@ def incoming(
         signature=signature,
         raw=raw,
         extension=extension,
+        reply=reply,
     )
 
 
@@ -207,6 +219,8 @@ class Exchange:
     def __init__(self) -> None:
         self.nodes: dict[str, Services] = {}
         self.offline: set[str] = set()
+        #: Answers of programs that are older than this version, by address.
+        self.old_programs: dict[str, object] = {}
         #: Everything that was transmitted, as (source, submission).
         self.transmitted: list[tuple[str, Submission]] = []
 
@@ -223,7 +237,8 @@ class Exchange:
         if target in self.offline or target not in self.nodes:
             on_answer(False, None)
         else:
-            on_answer(True, self.nodes[target].core.capabilities_for(source))
+            answer = self.nodes[target].core.capabilities_for(source)
+            on_answer(True, self.old_programs.get(target, answer))
 
     def run(self, seconds: float = 0.0) -> None:
         """Let time pass on all nodes, and transmit until nothing is left to do."""
@@ -258,8 +273,15 @@ class Exchange:
         message = incoming(
             source,
             submission.text,
-            protocol_id(submission.address, submission.text, submission.timestamp, extension),
+            protocol_id(
+                submission.address,
+                submission.text,
+                submission.timestamp,
+                extension,
+                submission.reply_to,
+            ),
             extension=extension,
+            reply=submission.reply_to,
         )
         self.nodes[submission.address].core.handle_incoming(message)
 
