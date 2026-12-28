@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from hermit.models.message import Message
 from hermit.models.network import NetworkStatus
+from hermit.models.update import UpdateStatus
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,16 @@ class GroupChanged:
     """The name, the members, an invitation or the own membership of a group changed."""
 
     group_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class UpdateStatusChanged:
+    """Something about new versions of Hermit changed.
+
+    In the state ``WAITING`` everything is prepared, and Hermit has to close.
+    """
+
+    status: UpdateStatus
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +111,7 @@ Event = (
     | MembersChanged
     | DiscoveryChanged
     | NetworkJoined
+    | UpdateStatusChanged
 )
 Subscriber = Callable[[Event], None]
 

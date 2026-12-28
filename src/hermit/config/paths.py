@@ -2,7 +2,6 @@
 
 import os
 import re
-import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
@@ -12,6 +11,7 @@ import platformdirs
 from hermit import APP_NAME
 from hermit.core.errors import ProfileInUseError, StorageError
 from hermit.models.network_profile import PUBLIC_PROFILE_ID
+from hermit.utils.file_lock import lock
 
 _PROFILE_ID = re.compile(r"[0-9a-f]{32}")
 
@@ -76,6 +76,11 @@ class AppPaths:
         return self.home / "tor"
 
     @property
+    def updates_dir(self) -> Path:
+        """Downloaded versions of Hermit, and the signed list of them."""
+        return self.home / "updates"
+
+    @property
     def log_file(self) -> Path:
         return self.home / "logs" / "hermit.log"
 
@@ -116,7 +121,7 @@ class ProfileLock:
         # The file stays open for as long as the lock is held.
         file = open(self._path, "a+b")  # noqa: SIM115
         try:
-            _lock(file)
+            lock(file)
         except OSError as exc:
             file.close()
             raise ProfileInUseError(
@@ -129,17 +134,3 @@ class ProfileLock:
         if self._file is not None:
             self._file.close()
             self._file = None
-
-
-if sys.platform == "win32":
-    import msvcrt
-
-    def _lock(file: IO[bytes]) -> None:
-        file.seek(0)
-        msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
-
-else:
-    import fcntl
-
-    def _lock(file: IO[bytes]) -> None:
-        fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

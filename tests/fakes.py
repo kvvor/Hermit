@@ -24,6 +24,7 @@ from hermit.storage.repositories import (
     OutboxRepository,
     QuarantineRepository,
 )
+from hermit.updates.source import UpdateSource
 
 OWN = "aa" * 16
 ALICE = "11" * 16
@@ -300,10 +301,14 @@ FAST = OutboundTimings(
 
 
 class OfflineApplication(HermitApplication):
-    """Everything is real except for Reticulum, which can only run once per process."""
+    """Everything is real except for Reticulum, which can only run once per process.
 
-    def __init__(self, paths: AppPaths) -> None:
-        super().__init__(paths, timings=FAST)
+    Without another source, it cannot look for updates, so no test ever asks GitHub.
+    """
+
+    def __init__(self, paths: AppPaths, source: UpdateSource | None = None, **options) -> None:
+        source = source or replace(UpdateSource.load(), root=None)
+        super().__init__(paths, timings=FAST, update_source=source, **options)
         self.transport = FakeTransport()
         #: What the real application would have started the network with.
         self.network_configs: list[NetworkConfig] = []
@@ -316,13 +321,13 @@ class OfflineApplication(HermitApplication):
 class Restarts:
     """Opens the selected profile again and again, as every start of Hermit does."""
 
-    def __init__(self, paths: AppPaths) -> None:
-        self._paths = paths
+    def __init__(self, paths: AppPaths, source: UpdateSource | None = None) -> None:
+        self._paths, self._source = paths, source
         self._running: OfflineApplication | None = None
 
     def open(self) -> OfflineApplication:
         self.close()
-        self._running = app = OfflineApplication(self._paths)
+        self._running = app = OfflineApplication(self._paths, self._source)
         app.open()
         if app.needs_profile:
             app.create_profile("Me")

@@ -7,10 +7,12 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
 
 import LXMF
 import RNS
 
+from hermit import __version__
 from hermit.config.paths import AppPaths, ProfileLock
 from hermit.config.settings import Preferences, Settings, SettingsService
 from hermit.core import invitations
@@ -30,11 +32,12 @@ from hermit.core.group_messages import GroupMessages
 from hermit.core.group_service import GroupService
 from hermit.core.identity_service import IdentityStore, delivery_address
 from hermit.core.messaging_service import MessagingService
-from hermit.core.network_policy import NetworkPolicy, check_endpoint
+from hermit.core.network_policy import NetworkPolicy, UpdatePolicy, check_endpoint
 from hermit.core.outbound_worker import OutboundTimings
 from hermit.core.profile_service import ProfileService
 from hermit.core.receipts import ReceiptService
 from hermit.core.services import Services
+from hermit.core.update_service import UpdateEnvironment, UpdateService
 from hermit.models.access import HostedInvitation, Invitation
 from hermit.models.network import ListenAddress, NetworkPhase, NetworkStatus
 from hermit.models.network_profile import (
@@ -56,8 +59,11 @@ from hermit.network.reticulum_manager import LocalMember, ReticulumManager
 from hermit.network.tor.bundle import TorBundle
 from hermit.network.tor.configuration import TorDirectories
 from hermit.network.tor.manager import TorManager
-from hermit.storage.database import Database
+from hermit.storage import migrations
+from hermit.storage.database import Database, restore_copy
 from hermit.storage.repositories import SettingsRepository
+from hermit.updates.installation import Installation
+from hermit.updates.source import UpdateSource
 from hermit.utils.logging_config import configure_logging
 from hermit.utils.validation import validate_host, validate_name, validate_port
 
@@ -101,6 +107,8 @@ class HermitApplication:
     group_messages: GroupMessages
     discovery: DiscoveryService
     access: AccessService
+    #: Exists while the services run.
+    updates: UpdateService | None = None
 
     def __init__(
         self,
@@ -109,13 +117,20 @@ class HermitApplication:
         debug: bool = False,
         log_to_file: bool = False,
         timings: OutboundTimings | None = None,
+        went_back_at: float | None = None,
+        update_source: UpdateSource | None = None,
     ) -> None:
+        """``went_back_at`` is the time of an update that was undone afterwards."""
         #: Locations of the open profile. Until it is known, those of the original one.
         self.paths = AppPaths(paths.home)
         self.events = EventBus()
         self._debug = debug
         self._log_to_file = log_to_file
         self._timings = timings
+        self._went_back_at = went_back_at
+        self._update_source = update_source
+        #: Databases that were converted by a version that did not work. They are kept.
+        self.set_aside: list[Path] = []
         self._lock = ProfileLock(paths.lock_file)
         self._identity: RNS.Identity | None = None
         self._database: Database | None = None
@@ -141,15 +156,23 @@ class HermitApplication:
             if self._log_to_file:
                 # Only now: the log file must not be written or rotated by two processes.
                 configure_logging(self.paths.log_file, debug=self._debug)
+            self._restore_copy(self.paths.registry_file, migrations.REGISTRY_MIGRATIONS)
             self._profiles = ProfileService(self.paths)
             self.profiles.finish_deletions()
             self._open_paths(self.profiles.selected)
+            self._restore_copy(self.paths.database_file, migrations.MIGRATIONS)
             self._database = Database(self.paths.database_file)
             self.settings = SettingsService(SettingsRepository(self._database))
             self._load_identity()
         except BaseException:
             self.close()
             raise
+
+    def _restore_copy(self, file: Path, schema: tuple[tuple[str, ...], ...]) -> None:
+        if self._went_back_at is not None:
+            kept = restore_copy(file, schema, self._went_back_at)
+            if kept is not None:
+                self.set_aside.append(kept)
 
     def _open_paths(self, profile: NetworkProfile) -> None:
         self.network_profile = profile
@@ -204,6 +227,7 @@ class HermitApplication:
         guard.activate(config.policy)
         self._start_services(config.policy)
         self._active_network_config = config
+        self._create_update_service(config.policy)
         if problem is None:
             self._start_network(config)
         else:
@@ -215,6 +239,7 @@ class HermitApplication:
                 mode=self.network_profile.mode,
                 transport=config.policy.transport,
             )
+        self.updates.start()
 
     def _saved_network_config(self) -> tuple[NetworkConfig, str | None]:
         """Return the stored settings of the open profile, and why they cannot be used."""
@@ -288,6 +313,46 @@ class HermitApplication:
             transport=config.policy.transport,
         )
         self._network.start()
+
+    def _create_update_service(self, policy: NetworkPolicy) -> None:
+        self.updates = UpdateService(
+            UpdateEnvironment(
+                source=self._update_source or UpdateSource.load(),
+                version=__version__,
+                directory=self.paths.updates_dir,
+                preferences=lambda: self.preferences,
+                update_preferences=self.update_preferences,
+                permission=self._update_permission,
+                open_connection=self._open_update_connection,
+                is_connected=lambda: (
+                    not policy.kill_switch or (self._tor is not None and self._tor.is_ready)
+                ),
+                publish=self.events.publish,
+                installation=Installation.current(),
+                arguments=self._start_arguments,
+            )
+        )
+
+    @property
+    def _start_arguments(self) -> tuple[str, ...]:
+        """Options with which the next version opens the same data."""
+        is_default = self.paths.home == AppPaths.resolve().root
+        directory = () if is_default else ("--data-dir", str(self.paths.home))
+        return (*directory, *(("--debug",) if self._debug else ()))
+
+    def _update_permission(self) -> UpdatePolicy:
+        consent = self.settings.current.updates_allowed
+        return UpdatePolicy.for_profile(self.network_profile, consent=consent)
+
+    def _open_update_connection(
+        self, host: str, port: int, is_cancelled: Callable[[], bool]
+    ) -> socket.socket:
+        """The policy of the running network decides, and not the one that was saved since."""
+        assert self._active_network_config is not None
+        policy = self._active_network_config.policy
+        tor = self._start_tor() if policy.transport is Transport.TOR else None
+        permission = self._update_permission()
+        return Connector(policy, tor).open_for_updates(host, port, permission, is_cancelled)
 
     def _start_tor(self) -> TorManager:
         """Return the Tor process of this instance. The first caller starts it."""
@@ -522,6 +587,9 @@ class HermitApplication:
 
     def close(self) -> None:
         """Stop everything in reverse order. Safe to call more than once."""
+        if self.updates is not None:
+            self.updates.stop()
+            self.updates = None
         if self._network is not None:
             assert self._services is not None
             self._services.detach()

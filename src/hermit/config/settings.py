@@ -11,6 +11,7 @@ from enum import StrEnum
 from hermit.core.errors import ValidationError
 from hermit.models.discovery import Retention
 from hermit.models.network_profile import PUBLIC_PROFILE_ID
+from hermit.models.update import Channel, CheckInterval
 from hermit.storage.repositories import SettingsRepository
 
 MIN_DISCOVERY_LIMIT, MAX_DISCOVERY_LIMIT = 100, 10_000
@@ -60,6 +61,8 @@ class Settings:
     #: Largest group that this profile creates, including the owner. Every message is sent to
     #: every member separately, so large groups are slow. There is no control for it.
     max_group_members: int = 32
+    #: The user allows this private network to ask GitHub for new versions of Hermit.
+    updates_allowed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +72,25 @@ class Preferences:
     active_profile: str = PUBLIC_PROFILE_ID
     grain_enabled: bool = True
     startup_animation: bool = True
+    #: Look for new versions by itself.
+    update_checks: bool = True
+    update_interval: CheckInterval = CheckInterval.HOURS_12
+    #: Fits to the version that is distributed at the moment. A test reminds of changing it.
+    update_channel: Channel = Channel.ALPHA
+    #: Download a new version without a question. It is never installed without one.
+    update_download: bool = False
+    #: Show a new version in the main window.
+    update_notify: bool = True
+    #: The user knows that Hermit contacts GitHub. There is no automatic check before that.
+    update_notice_seen: bool = False
+    update_skipped: str = ""
+    update_postponed: str = ""
+    update_postponed_until: float = 0.0
+    update_last_success: float = 0.0
+    update_last_attempt: float = 0.0
+    update_next_check: float = 0.0
+    #: Unsuccessful checks since the last successful one.
+    update_failures: int = 0
 
 
 class _Store[T]:
@@ -138,6 +160,14 @@ class SettingsService(_Store[Settings]):
 
 class PreferencesService(_Store[Preferences]):
     kind = Preferences
+
+    def _validate(self, updated: Preferences, changes: dict[str, object]) -> Preferences:
+        # Lists of Qt return the text of these values.
+        return replace(
+            updated,
+            update_channel=Channel(updated.update_channel),
+            update_interval=CheckInterval(updated.update_interval),
+        )
 
 
 def _to_text(value: object) -> str:
