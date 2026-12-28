@@ -11,6 +11,8 @@ Add-Type -Namespace Hermit -Name User32 -MemberDefinition @'
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
 [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+public struct Point { public int X; public int Y; }
+[DllImport("user32.dll")] public static extern bool ScreenToClient(IntPtr w, ref Point p);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 '@
 $Element = [System.Windows.Automation.AutomationElement]
@@ -147,6 +149,28 @@ function Get-Items([string]$Name) {
 function Send-Text([string]$Name, [string]$Text) {
     Enter-Text $Name "Type a message*" $Text
     Press $Name "Send message*"
+}
+
+function Start-Reply([string]$Name, [string]$Message) {
+    # The button appears beside a message while the pointer is above it. Only the window of
+    # Hermit gets this movement, and the pointer of the user stays where it is.
+    $handle = [IntPtr](Get-Window $Name).Current.NativeWindowHandle
+    $place = (Wait-Control $Name $Message).Current.BoundingRectangle
+    $point = New-Object Hermit.User32+Point
+    $point.X = [int]($place.X + $place.Width / 2)
+    $point.Y = [int]($place.Y + $place.Height / 2)
+    [void][Hermit.User32]::ScreenToClient($handle, [ref]$point)
+    [void](Wait-For "$Name cannot answer '$Message'" {
+        foreach ($side in 0, 1) {
+            $position = [IntPtr](($point.Y -shl 16) -bor (($point.X + $side) -band 0xFFFF))
+            [void][Hermit.User32]::PostMessage($handle, 0x0200, [IntPtr]::Zero, $position)
+        }
+        $button = Find-Control $Name "Reply" "Button"
+        if ($button) {
+            $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        }
+        Find-Control $Name "Replying to*"
+    })
 }
 
 function Get-Value([string]$Name, [string]$Field, [string]$In = "Hermit") {

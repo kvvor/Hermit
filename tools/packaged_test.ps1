@@ -173,6 +173,14 @@ legacy.SETTINGS |= {"tcp_host": "127.0.0.1", "tcp_port": "9"}
     [void](Wait-Control "bob" "*Delivered 1/1*" -Seconds 45)
     Step "Bob has answered"
 
+    Start-Reply "alice" "Bob*Me!"
+    Send-Text "alice" "Then bring the rope"
+    [void](Wait-Control "bob" "*Then bring the rope" -Seconds 45)
+    [void](Wait-Control "bob" "You Me!")
+    [void](Wait-Control "alice" "Bob Me!")
+    if (Find-Control "alice" "Replying to*") { throw "FAILED: the reply was not finished" }
+    Step "Alice has replied to this message, and Bob sees his own text in the quotation"
+
     Open-Settings "alice" "Appearance"
     if (Find-Control "alice" "*motion*" -In "Settings") { throw "FAILED: Reduce motion is still there" }
     Set-Toggle "alice" "Film grain*" $false "Settings"
@@ -187,10 +195,12 @@ legacy.SETTINGS |= {"tcp_host": "127.0.0.1", "tcp_port": "9"}
     }
     Close-Settings "alice"
     Select-Item "alice" "Climbing*"
-    [void](Wait-Control "alice" "*Me!")
+    [void](Wait-Control "alice" "Bob Me!")
+    Press "alice" "Bob Me!"
+    [void](Wait-Control "alice" "Return to reply" "Button")
     [void](Wait-Control "alice" $(if ($WithoutFocus) { "*Delivered 1/1*" } else { "*Read 1/1*" }))
     [void](Wait-Control "bob" "Private TCP Network*" -Seconds 60)
-    Step "group, messages, states and appearance are there after a restart, and Bob is connected again"
+    Step "group, messages, replies, states and appearance are there after a restart, and Bob is connected again"
 
     Open-Settings "bob" "Network"
     Press "bob" "Public Network" "Settings" "RadioButton"

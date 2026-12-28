@@ -95,7 +95,8 @@ def test_two_people_in_an_onion_network(private):
 
 
 def test_kill_switch_when_tor_ends_unexpectedly(private):
-    """Scenario D, first part: nothing leaves the computer while Tor is away."""
+    """Nothing leaves the computer while Tor is away. A reply that waits for it still arrives, and
+    names the same message."""
     alice = host_onion(private)
     wait_onion(alice)
     private.join_invited("b", invite(alice))
@@ -104,13 +105,17 @@ def test_kill_switch_when_tor_ends_unexpectedly(private):
     bob.add_contact("Alice", alice.address)
     alice.add_contact("Bob", bob.address)
 
+    question = alice.send(bob.address, "a question")
+    received = bob.wait_message("a question")["id"]
+    alice.wait_delivery(question, timeout=90)
+
     (tor,) = tor_tools.children_of(bob.process_id, "tor.exe")
     others = tor_tools.children_of(alice.process_id, "tor.exe")
     watch = tor_tools.Watch(bob.process_id)
     tor_tools.end_process(tor)
     status = bob.until("network_status", lambda s: s["tor"]["state"] != "connected", 20)
     assert status["tcp"]["state"] != "connected" or status["tor"]["state"] != "connected"
-    message = bob.send(alice.address, "sent without Tor")
+    message = bob.send(alice.address, "sent without Tor", received)
     # What a forgotten piece of code would do is refused as well.
     assert bob.call("test.connect", "192.0.2.1", 80) == "BlockedError"
     assert bob.call("test.look_up", "leak-test.example.org") == "BlockedError"
@@ -120,7 +125,7 @@ def test_kill_switch_when_tor_ends_unexpectedly(private):
     # Hermit starts its own Tor again, and the waiting message is delivered.
     bob.wait_status(membership="verified", timeout=TOR_TIMEOUT)
     bob.wait_delivery(message, timeout=120)
-    alice.wait_message("sent without Tor")
+    assert alice.wait_message("sent without Tor")["reply"]["original"]["id"] == question
     watch.look()
     assert watch.seen == set()
     assert all(tor_tools.is_running(other) for other in others)  # Not our process, not touched.
@@ -261,6 +266,9 @@ def test_public_network_through_tor(prepared, tmp_path, hub):
         alice.call("messaging.send_first", peer["address"], "over the public mode")
         bob.wait_message("over the public mode", timeout=90)
         assert alice.call("test.reach_through_tor", "www.torproject.org", 443) == "connected"
+        # GitHub really answers: with releases, without any for strangers, or with its limit for
+        # the address of the exit. All of that has arrived through Tor.
+        assert alice.call("test.ask_github") in (200, 403, 404, 429)
         watch.look()
         assert watch.seen == set()
         for agent in agents:

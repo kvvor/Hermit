@@ -21,11 +21,13 @@ import RNS
 
 from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
-from hermit.core.errors import HermitError
+from hermit.core.errors import HermitError, UpdateError
 from hermit.models.network_profile import NetworkMode, Transport
 from hermit.network import guard
 from hermit.network.network_config import NetworkConfig
 from hermit.network.private_interfaces import is_protected
+from hermit.network.update_transport import UpdateTransport
+from hermit.updates.source import UpdateSource
 
 _output_lock = threading.Lock()
 
@@ -75,6 +77,18 @@ class Inspection:
         )
         connection.close()
         return "connected"
+
+    @staticmethod
+    def ask_github() -> int | str:
+        """A real request of the update service, over the connection that the policy allows."""
+        source = UpdateSource.load()
+        transport = UpdateTransport(source, Inspection.app._open_update_connection)
+        address = f"{source.api}/repos/{source.repository}/releases?per_page=1"
+        try:
+            with transport.get(address) as answer:
+                return answer.status
+        except UpdateError as exc:
+            return exc.user_message
 
     @staticmethod
     def look_up(name: str) -> str:
