@@ -639,7 +639,9 @@ class MainWindow(QMainWindow):
         updates = self._app.updates
         if updates is None or updates.status.release is None or self.update_dialog is not None:
             return
-        self.update_dialog = UpdateDialog(self.settings_dialog or self, updates)
+        self.update_dialog = UpdateDialog(
+            self.settings_dialog or self, updates, self._app.messaging.unfinished_count
+        )
         self.update_dialog.finished.connect(self._on_update_dialog_closed)
         self.update_dialog.open()
 

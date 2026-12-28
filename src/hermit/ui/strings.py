@@ -452,6 +452,21 @@ INSTALL_HINT = (
     "and networks stay as they are. If the new version does not start, Hermit goes back to this "
     "one."
 )
+
+
+def interrupted_by_update(count: int) -> str:
+    """Nothing is sent again without the user, also not after an update."""
+    if count == 1:
+        return (
+            "One message has not been delivered yet. If Hermit closes before that, you have to "
+            "send it again."
+        )
+    return (
+        f"{count} messages have not been delivered yet. If Hermit closes before that, you have to "
+        "send them again."
+    )
+
+
 PREPARING_HINT = (
     "The new version is checked again and unpacked. Hermit closes by itself as soon as that is "
     "done."

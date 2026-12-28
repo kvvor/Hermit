@@ -1,5 +1,7 @@
 """The dialog of a new version, from the first look to the installation, and the history."""
 
+from collections.abc import Callable
+
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,
@@ -31,9 +33,16 @@ _RUNNING = (UpdateState.PREPARING, UpdateState.WAITING)
 class UpdateDialog(BaseDialog):
     """Shows the state of the update service, and passes on what the user wants."""
 
-    def __init__(self, parent: QWidget | None, service: UpdateService) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None,
+        service: UpdateService,
+        unfinished: Callable[[], int] = lambda: 0,
+    ) -> None:
         super().__init__(parent, strings.UPDATE_AVAILABLE, 480)
         self._service = service
+        #: How many messages the restart would interrupt.
+        self._unfinished = unfinished
         self._release: SignedRelease | None = None
         self._state: UpdateState | None = None
 
@@ -191,6 +200,8 @@ class UpdateDialog(BaseDialog):
                     strings.REMIND_LATER,
                     strings.INSTALL_HINT,
                 )
+                if count := self._unfinished():
+                    hint = f"{hint}\n\n{strings.interrupted_by_update(count)}"
             case UpdateState.PREPARING | UpdateState.WAITING:
                 hint = strings.PREPARING_HINT
             case UpdateState.FAILED:

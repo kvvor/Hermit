@@ -203,6 +203,18 @@ def test_only_real_results_are_shown(dialog, service, qtbot):
     assert strings.speed_text(Progress(5, 10)) == ""
 
 
+def test_messages_that_the_restart_interrupts_are_mentioned(service, window, app, qtbot):
+    count = 0
+    app.messaging.unfinished_count = lambda: count
+    for count, text in ((0, None), (1, "One message has"), (3, "3 messages have")):  # noqa: B007
+        service.set(UpdateState.READY, release=release())
+        qtbot.waitUntil(lambda: window.workspace.sidebar.update_indicator.isVisible())
+        window.show_update()
+        hint = window.update_dialog.hint.text()
+        assert text in hint if text else "delivered" not in hint
+        window.update_dialog.close()
+
+
 def test_download_can_be_cancelled(dialog, service, qtbot):
     service.set(UpdateState.DOWNLOADING, release=release())
     qtbot.waitUntil(lambda: dialog.later_button.text() == strings.CANCEL_DOWNLOAD)

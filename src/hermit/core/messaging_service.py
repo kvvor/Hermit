@@ -367,6 +367,10 @@ class MessagingService:
 
     # --- Reading ----------------------------------------------------------------------------------
 
+    def unfinished_count(self) -> int:
+        """Messages to people and groups that are still waiting or on their way."""
+        return self._messages.count_unfinished()
+
     def conversations(self) -> list[Conversation]:
         return self._messages.conversations()
 

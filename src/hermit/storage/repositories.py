@@ -334,6 +334,14 @@ class MessageRepository:
             )
         return unsent + uncertain
 
+    def count_unfinished(self) -> int:
+        """Own messages that would be interrupted if the program ended now."""
+        rows = self._db.query(
+            "SELECT COUNT(*) FROM messages "
+            "WHERE delivery_status IN ('PENDING', 'DISCOVERING', 'SENDING')"
+        )
+        return rows[0][0]
+
     def page(self, peer: str, limit: int, before: Message | None = None) -> list[Message]:
         """Return up to ``limit`` messages, oldest first, ending just before ``before``."""
         condition, parameters = "", [peer]

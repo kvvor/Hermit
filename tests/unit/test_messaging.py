@@ -250,8 +250,10 @@ def test_interrupted_messages_get_truthful_states_after_restart(services):
         if status is not DeliveryStatus.PENDING:
             repository.set_status(message.id, status)
         states[status] = message.id
+    assert services.messaging.unfinished_count() == 3  # Pending, discovering and sending.
     services.messaging.start()
     services.messaging.stop()
+    assert services.messaging.unfinished_count() == 0
 
     def now(status):
         return repository.get(states[status]).delivery_status
