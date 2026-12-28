@@ -11,11 +11,13 @@ own cryptography and no own transport.
 
 The title and content are empty, except for `group_message`, whose text is the normal content. Hermit
 never shows an event as text. Direct text messages have none of these fields and are ordinary LXMF.
+Replies in direct conversations use `FIELD_REPLY_TO` (0x30) and `FIELD_REPLY_QUOTE` (0x31) of LXMF, see
+[REPLIES.md](REPLIES.md).
 
 ## Compatibility
 
 Before the first event, Hermit opens a link to the other address and sends the Reticulum request
-`/hermit/capabilities`. The answer is `[version, [features]]`, for example `[1, ["groups", "receipts"]]`.
+`/hermit/capabilities`. The answer is `[version, [features]]`, for example `[1, ["groups", "receipts", "replies"]]`.
 Programs that do not know the request do not answer, and then get no events. Hermit only answers
 somebody who is allowed to write to the user. A positive result is kept for 30 days, a missing
 answer for 12 hours. Any received event also ends an earlier negative result.
@@ -33,7 +35,7 @@ answer for 12 hours. Any received event also ends an earlier negative result.
 | `group_member_added`, `group_member_removed`, `group_rename`, `group_state_update` | Owner → member | `g`, `r`, `name`, `m`: complete list of `[address, name, revision of joining]`, the owner first |
 | `group_member_removed` without `m` | Owner → former member | `g`, `r`, `i` (the invitation that has ended) |
 | `group_closed` | Owner → member | `g`, `r` |
-| `group_message` | Member → member | `g`, `i` (id, the same in every copy), `r` (revision known to the author) |
+| `group_message` | Member → member | `g`, `i` (id, the same in every copy), `r` (revision known to the author), optional `re`: the message that this one answers, as `i` (id), `a` (address of its author) and optional `q` (quotation) |
 | `group_leave` | Member → all others | `g`, `r` |
 | `group_state_request` | Member → owner | `g`, `r` (own revision, may be 0) |
 | `group_read_receipt` | Member → author | `g`, `ids`: up to 64 ids of group messages |
@@ -53,6 +55,8 @@ answer for 12 hours. Any received event also ends an earlier negative result.
 | List, removal, closing | The sender is the owner who sent the accepted invitation, and the revision is newer |
 | Group message | The sender is a member in the known list |
 | Leave | Affects only the sender |
+
+An unusable `re` is ignored, and the message is still shown. `q` is a claim of the sender and never replaces the original.
 
 4. Repetitions have no effect. An event is identified by its content, not by its arrival.
 

@@ -49,6 +49,29 @@ approval, Discovery, messages, a killed Tor process, and a restart. It takes two
 `-WithoutFocus` (first script) and `-WithLink` (second script) leave out the only checks that need a visible screen: the
 read receipt, and the QR code. The scripts then print these checks as `NOT RUN`.
 
+## Updates
+
+No test needs a release on GitHub, and none creates one. A small HTTPS server on this computer answers like GitHub, with
+the same pages, redirects, ETags and partial downloads. Every test makes its own signing keys.
+
+| Test | What is real | What is replaced |
+|---|---|---|
+| `tests/unit/test_update_*.py`, `test_updater_program.py`, `test_signing_tools.py` | python-tuf, TLS, HTTP, files, and in some of them the processes of the helper | GitHub, and tiny archives instead of Hermit |
+| `tests/ui/test_update_interface.py` | The windows | The update service |
+| `tools/packaged_update_test.ps1` | `Hermit.exe`, `HermitUpdater.exe`, complete archives, a used profile with contacts, a private network and a reply | GitHub. The number of the version and the trusted key are only for this test |
+
+```powershell
+$env:PYTHONPATH = "tests;tools"
+.venv\Scripts\python.exe tests\packaged_update.py build D:\Temp\hermit-update-builds    # about 6 minutes
+powershell -ExecutionPolicy Bypass -File tools\packaged_update_test.ps1 D:\Temp\hermit-update-builds
+```
+
+The script interrupts a download, installs a version, offers a changed archive, and then a version that converts the database and
+does not start. It works in a new folder inside of the given one, and deletes nothing.
+
+This does not prove that updates from GitHub work. Only a real signed release that an existing copy has
+installed can show that. The last step of [RELEASE_PROCESS.md](RELEASE_PROCESS.md) is that test.
+
 ## Two users on one computer
 
 1. Start two users in PowerShell, in the project folder:
@@ -135,7 +158,7 @@ group only in its own network.
 
 ### Test I: onion network
 
-The Russian guide `Hermit_0.3.0_Test_Guide_RU.txt` describes these steps for people without previous knowledge.
+The guide in Russian, `Hermit_0.3.0_Test_Guide_RU.txt`, describes these steps for people without previous knowledge.
 
 | Step | Expected |
 |---|---|
@@ -144,6 +167,28 @@ The Russian guide `Hermit_0.3.0_Test_Guide_RU.txt` describes these steps for peo
 | I3. Turn the Internet off on one side for some minutes | "Connection blocked", messages stay at "Waiting to send". Later they arrive |
 | I4. Remove the member | The other side is disconnected at once and cannot return |
 | I5. Update a profile that version 0.2 has used | All networks, contacts and messages are there |
+
+### Test J: replies
+
+| Step | Expected |
+|---|---|
+| J1. Bob answers a message of Alice. Alice clicks on the quotation | Alice sees her own text in the quotation, and Hermit shows the original |
+| J2. Scroll far back in the history, and answer an old message | The same |
+| J3. Answer in a group of three | Both others see the quotation with the right name |
+| J4. Add somebody to the group, and answer a message from before | The new member sees "Original message unavailable", and no text of it |
+| J5. Delete the original, and look at the reply | "Original message unavailable" on this device only |
+| J6. Answer somebody with version 0.3.0 | A line with `>` above the text |
+
+### Test K: an update from GitHub
+
+Only possible with a published and signed release, see [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
+
+| Step | Expected |
+|---|---|
+| K1. Start the previous version, answer the notice, select **Check for updates** | The new version with its notes |
+| K2. Interrupt the Internet during the download | It continues by itself |
+| K3. **Restart and update** | The new version, with all contacts, messages and networks |
+| K4. The same with a network that uses Tor | The same, and only connections to Tor. The first one can take minutes |
 
 ### Test H: interoperability
 

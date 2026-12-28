@@ -1,6 +1,6 @@
 # Security
 
-Hermit 0.3.0-alpha.1 is experimental. Neither Hermit nor its use of Reticulum, LXMF and Tor has been
+Hermit 0.3.1-alpha.1 is experimental. Neither Hermit nor its use of Reticulum, LXMF and Tor has been
 independently audited. Do not use it where a failure could put somebody in danger.
 
 ## What is protected
@@ -13,7 +13,9 @@ independently audited. Do not use it where a failure could put somebody in dange
   systems it is stored in a file that only the user can read.
 - **The identity is never replaced silently.** If the file is damaged, missing or belongs to
   another profile, Hermit stops and explains what to do.
-- **No hidden connections.** There is no telemetry and no update check. The list of public nodes is part
+- **No hidden connections.** There is no telemetry. Hermit asks GitHub for new versions only after you have seen a
+  notice about it, and you can switch that off. GitHub sees the IP address and the time, but gets no
+  information about you, your networks or your version. The list of public nodes is part
   of the program and contacts nobody until you apply a choice or test it. By default Hermit only uses the
   local network. Links in messages are plain text.
 - **Private networks** drop every packet without a valid access code of Reticulum (IFAC). Each network has
@@ -27,6 +29,11 @@ independently audited. Do not use it where a failure could put somebody in dange
   refuses every other connection of the process. See [TOR.md](docs/TOR.md#kill-switch).
 - **The Tor program** is the unchanged one of the Tor Project. Its signature is checked before a build and its
   SHA-256 before every start. Its control port needs a secret file, and only exists on this computer.
+- **Updates** are only installed if the developer has signed them with a key that GitHub does not need to know. The
+  update process verifies them again by itself, and never offers an older version. With Tor, updates never use
+  a direct connection. See [UPDATE_SECURITY.md](docs/UPDATE_SECURITY.md).
+- **Replies** only find originals in the same conversation. A quotation that this device cannot compare with the
+  original is marked as unverified.
 - **Events** such as receipts and group changes only count if the signed sender is entitled to them.
 
 ## What is not protected
@@ -54,12 +61,16 @@ independently audited. Do not use it where a failure could put somebody in dange
   your address.
 - **The kill switch protects this process, not the computer.** It works for Python code, which is all code in
   Hermit that uses the network. Other programs, and malware, are not affected.
+- **Whoever has the release key can publish an update.** The first download and Windows do not check
+  this signature: `Hermit.exe` has no Authenticode signature.
 - **An announcement is not a proof** of a name, of a program, or that somebody is online.
 - **Display names are not verified.** Anybody can choose any name. Compare the address with
   the other person over a channel that you trust.
 - **"Delivered" is confirmed by the recipient's network stack**, before the application
   processes the message. It does not mean that the message was displayed or read. An ignored
   sender may also see "Delivered".
+- **Quotations leave your device.** The beginning of a message that you answer is sent to the same person or
+  group again. Others can keep it after you have deleted the original.
 - **Deleted messages** may be recoverable from the disk. After an update from version 0.1 they are also in
   the copies `database\*.bak`, which you have to delete yourself.
 - With `--data-dir`, the folder inherits the access rights of its parent folder. Choose a

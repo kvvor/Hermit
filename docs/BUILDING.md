@@ -14,13 +14,24 @@ powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1 -Release
 ```
 
 1. `tools\fetch_tor.py` checks the Tor program in `vendor`, and downloads it if it is missing.
-2. PyInstaller creates `dist\Hermit`. An earlier build is renamed, not deleted. `tools\hermit.spec` reduces `PATH` to
-   Windows itself, so no library of another program on this computer gets into the build.
-3. Tor, the licences and the guides are copied beside `Hermit.exe`.
-4. `tools\release.py check` compares every file with `tools\release_manifest.json`.
-5. `tools\smoke_test.py` starts the program three times with temporary profiles.
-6. With `-Release`: `releases\Hermit-v<version>-Windows-x64.zip`, a check of the finished archive, and a
-   file with its SHA-256. An archive with the same name is renamed first.
+2. PyInstaller creates `dist\Hermit` with `Hermit.exe`, `HermitUpdater.exe` and the folder `app-<version>`. An earlier build is
+   renamed, not deleted. `tools\hermit.spec` reduces `PATH` to Windows itself, so no library of another program on
+   this computer gets into the build. The version comes from `src\hermit\__init__.py`, also in the properties of both programs.
+3. Tor, the licences and the guides are copied.
+4. `tools\release.py list` writes `app-<version>\release.json`, with the size and SHA-256 of every file. The updater needs it.
+5. `tools\release.py check` compares every file with `tools\release_manifest.json`.
+6. `tools\smoke_test.py` starts the program three times with temporary profiles.
+7. With `-Release`, `tools\release.py pack` creates `releases\v<version>`. A folder with the same name is renamed first:
+
+   | File | Content |
+   |---|---|
+   | `Hermit-v<version>-Windows-x64.zip` | The program |
+   | `SHA256SUMS` | Its checksum |
+   | `RELEASE_NOTES.md` | The part of `CHANGELOG.md` for this version |
+   | `RELEASE_REPORT.txt` | What was checked, in words. Read it before you publish |
+
+   Finally the archive is unpacked into a new folder below `build`, like the updater does it, and started from there.
+   Signing is a separate step, see [SIGNING.md](SIGNING.md) and [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
 
 Then test the result like two users:
 
@@ -28,6 +39,20 @@ Then test the result like two users:
 powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1
 powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1   # uses the real Tor network
 ```
+
+The update of a packaged program is tested with versions that are built for it, see [TESTING.md](TESTING.md#updates).
+
+## Packages of Python
+
+`requirements-lock.txt` contains the exact version and the SHA-256 of every package. To build with exactly these:
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install --require-hashes --only-binary :all: -r requirements-lock.txt
+.venv\Scripts\python.exe -m pip install --no-deps --no-build-isolation -e .
+```
+
+After an update of a package, run all tests, and then `tools\lock_requirements.py`. It asks PyPI for the checksums.
 
 ## What the release check does
 
@@ -65,8 +90,8 @@ Never skip the signature. The checksum alone comes from the same server as the a
 ## Give Hermit to others
 
 - Give the ZIP archive, and tell the SHA-256 over another channel. The receiver can check it:
-  `Get-FileHash .\Hermit-v0.3.0-alpha.1-Windows-x64.zip`
-- The program is **not signed**. Windows SmartScreen warns, and a virus scanner may react to `tor.exe`.
+  `Get-FileHash .\Hermit-v0.3.1-alpha.1-Windows-x64.zip`
+- Hermit checks the signature of updates, but **Windows does not know it**, because there is no Authenticode signature. Windows SmartScreen warns, and a virus scanner may react to `tor.exe`.
 - Never pass on your folder `%LOCALAPPDATA%\Hermit`. It contains your identity and your messages.
 - Hermit has no licence yet, and the Reticulum License restricts the field of use. Read
   `THIRD_PARTY_NOTICES.txt` before you publish anything.

@@ -4,7 +4,7 @@ Hermit is a decentralized messenger for private text messages between two people
 groups. It has no servers, no accounts and no phone numbers. Messages travel over [Reticulum](https://reticulum.network)
 and use the [LXMF](https://github.com/markqvist/LXMF) message format.
 
-**Version:** 0.3.0-alpha.1 (experimental) · **Platform:** Windows 11
+**Version:** 0.3.1-alpha.1 (experimental) · **Platform:** Windows 11
 
 > Hermit has not been audited. Messages are encrypted in transit, but the **message history on
 > your device is not encrypted**. Hermit can use Tor, but it does not promise anonymity. Read
@@ -25,8 +25,11 @@ and use the [LXMF](https://github.com/markqvist/LXMF) message format.
 - [Discover](docs/DISCOVERY.md) users who have announced themselves in the open network
 - Write in [groups](docs/GROUP_MESSAGING.md) of up to 32 people, with the delivery state of every
   recipient
+- [Reply](docs/REPLIES.md) to a message, in conversations and groups
 - Send and receive read receipts, if both sides want that
 - Decide who can write to you, and when your address is announced ([privacy](docs/PRIVACY.md))
+
+- Find, verify and install [new versions](docs/UPDATES.md), only after your confirmation and never around Tor
 
 It deliberately does not have files, calls, or sync between devices.
 
@@ -42,9 +45,10 @@ It deliberately does not have files, calls, or sync between devices.
 | Tor (from the Tor Expert Bundle 16.0.4) | 0.4.9.18 |
 | python-socks | 3.2.2 |
 | zxing-cpp | 3.2.2 |
+| [python-tuf](https://github.com/theupdateframework/python-tuf) | 7.0.1 |
 | SQLite | part of Python |
 
-All versions of the tested environment are listed in `requirements-lock.txt`.
+All versions of the tested environment are listed in `requirements-lock.txt`, together with their checksums.
 
 ## Install and start from source
 
@@ -66,6 +70,16 @@ Options:
 | `--data-dir PATH` | Use another folder, which is a separate profile |
 | `--debug` | Write detailed log files |
 | `--version` | Print the version |
+
+## Updates
+
+Hermit looks for new versions on GitHub, but not before you have answered its first question about that. GitHub then sees the IP address
+of your computer, or with Tor the address of a Tor exit. Nothing else about you is sent. You can switch the checks off or start them
+yourself under **Settings**, **Updates**. A version is only installed if it is signed by the developer, and Hermit goes back to
+the previous one if it does not start. Your identity, contacts, messages and networks stay as they are.
+
+Version 0.3.0 and older ones cannot update themselves. Close Hermit, and unpack the new archive into a new folder. The same data
+are used again. More in [docs/UPDATES.md](docs/UPDATES.md).
 
 ## First launch
 
@@ -214,10 +228,17 @@ docs/              see below
 | [DISCOVERY](docs/DISCOVERY.md) | Who has announced an address, and what is stored |
 | [GROUP_MESSAGING](docs/GROUP_MESSAGING.md) | Groups, delivery, membership, limits |
 | [PRIVACY](docs/PRIVACY.md) | Who can write, blocking, read receipts, announcements |
+| [REPLIES](docs/REPLIES.md) | Replies, their identifiers and format, missing originals |
+| [UPDATES](docs/UPDATES.md) | Search, channels, Tor, installation, restoration, problems |
+| [UPDATE_SECURITY](docs/UPDATE_SECURITY.md) | What is verified, against which attacks, and what does not help |
+| [SIGNING](docs/SIGNING.md) | Keys of the developer: create, use, renew, replace |
+| [RELEASE_PROCESS](docs/RELEASE_PROCESS.md) | Publish a version, workflows, broken releases |
 | [HERMIT_PROTOCOL](docs/HERMIT_PROTOCOL.md) | Format of the events, compatibility with LXMF |
 | [TESTING](docs/TESTING.md) | Automatic and manual tests, results |
 | [BUILDING](docs/BUILDING.md) | Build, release check, update of Tor, distribution |
-| [Test guide in Russian](Hermit_0.3.0_Test_Guide_RU.txt) | Try the new functions with friends |
+| [Guide in Russian](Hermit_0.3.1_User_Guide_RU.txt) | Updates and replies for users |
+| [Release guide in Russian](Hermit_Release_Guide_RU.txt) | Publish a version, with every command |
+| [Test guide in Russian](Hermit_0.3.0_Test_Guide_RU.txt) | Private networks and Tor with friends |
 
 ## Known limitations
 
@@ -229,6 +250,8 @@ docs/              see below
 - Only one Reticulum program per computer can use local discovery. If Sideband, MeshChatX or
   `rnsd` is running, Hermit reports this and still works over TCP.
 - If the recipient has just restarted, a delivery can take up to half a minute.
+- A reply shows its original only on devices that have it. Nobody is asked for missing messages.
+- Updates work only on Windows, and only if the folder of Hermit is writable.
 - The interface is only available in English.
 
 ## Troubleshooting
@@ -242,6 +265,7 @@ docs/              see below
 | Others cannot write to you first in the public network | Select **Announce now**, or switch automatic announcements on |
 | "Connection blocked" | Tor is not available. Hermit waits and does not connect directly. See [docs/TOR.md](docs/TOR.md#problems) |
 | "Access refused" | Ask the host for a new invitation |
+| "Hermit could not check for updates", or an update was undone | See [docs/UPDATES.md](docs/UPDATES.md#problems) |
 | "This Hermit profile is already in use" | Close the other Hermit window |
 | Hermit cannot start because of the identity file | Restore the file from a backup. Hermit never replaces it on its own |
 

@@ -8,7 +8,7 @@
   │
  core/  ProfileService · ContactService · MessagingService · GroupService · GroupMessages
         ReceiptService · EventOutbox · Capabilities · OutboundWorker · IdentityStore
-        NetworkPolicy · AccessService · invitations · DiscoveryService
+        NetworkPolicy · AccessService · invitations · DiscoveryService · UpdateService
   │                             │
   ▼                             ▼  MessageTransport (protocol)
  storage/  SQLite              network/  LxmfService · NetworkController · MembershipCheck
@@ -17,6 +17,9 @@
                                          │                      │
                                          ▼                      ▼
                                       RNS / LXMF             tor/ ── tor.exe
+
+ updates/  metadata · github · download · package · installation · handover · first_start
+                 ▲ used by UpdateService, and without any network by updater/ (HermitUpdater.exe)
 ```
 
 `HermitApplication` creates and connects everything. The desktop application and
@@ -33,6 +36,7 @@ One process uses exactly one profile, because Reticulum can only start once per 
 | `profiles\<id>\…` | The same four things for every other profile. The id is random |
 | `tor` | Data of the Tor process of this profile, only if it uses Tor. Contains no key of an onion address |
 | `database\profiles.db` | List of profiles, encrypted network passwords and onion keys, shared preferences |
+| `updates` | Signed list of versions, downloads, copy of the updater. Never contains anything about the user |
 | `logs`, `profile.lock` | Once for all profiles |
 
 `ProfileService` creates all files of a profile before it appears in the list, so there are no half
@@ -65,6 +69,7 @@ the code is set. `network/membership.py` proves that the other side has the same
 | `hermit-tor` | Starts, watches and ends the Tor process |
 | `hermit-onion-test` | Connects the host of an onion network to its own address |
 | `hermit-discovery` | Tells the interface about announcements, and saves them |
+| `hermit-updates` | Checks for versions, downloads, verifies, and prepares the hand-over |
 | `hermit-endpoint` | "Test connection" for a public node, only after a click |
 | RNS and LXMF threads | Call Hermit when a message, proof or announcement arrives |
 
@@ -186,6 +191,23 @@ exchange with the visitor, before Reticulum gets the connection. See [INVITATION
 
 `network/lxmf_service.py` receives LXMF announcements. `core/discovery_service.py` keeps them in memory, limits them, and
 saves them if the user wants that. See [DISCOVERY.md](DISCOVERY.md).
+
+## Replies
+
+`messages` contains no quotations. The table `message_replies` names the original with an identifier that both sides know, and
+every query looks for it in the same conversation. `OutboundWorker` decides with `Capabilities` whether a recipient gets
+the reference or a quotation as text. See [REPLIES.md](REPLIES.md).
+
+## Updates
+
+`UpdateService` belongs to the application and not to a profile, but its `UpdatePolicy` comes from the active network.
+`network/update_transport.py` is the only part that opens connections, with `connector.py` like everything else. `HermitUpdater.exe` is a
+separate program from the same source code: `updater/` uses `updates/` and the standard library, and imports neither Qt nor RNS nor anything
+from `network`. A test checks this. The versions of a program lie side by side in `app-<version>`, and
+`Hermit.exe` is the switch between them. See [UPDATES.md](UPDATES.md) and [UPDATE_SECURITY.md](UPDATE_SECURITY.md).
+
+`main.py` looks at `.hermit-update\journal.json` with `updates/first_start.py` before it opens the data. python-tuf is only loaded when
+something is verified, so the start does not take longer.
 
 ## Libraries
 

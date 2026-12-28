@@ -1,0 +1,269 @@
+﻿HERMIT: КАК ВЫПУСТИТЬ НОВУЮ ВЕРСИЮ
+==================================
+
+Для разработчика. Все команды вводятся в PowerShell в папке D:\Hermit.
+Примеры написаны для версии 0.3.2-alpha.1. Подставьте свой номер.
+
+Подробности на английском: docs\RELEASE_PROCESS.md, docs\SIGNING.md.
+
+
+КТО ЧТО ДЕЛАЕТ
+--------------
+Автоматически:
+  - тесты на Windows и Linux после каждого push;
+  - сборка, проверка состава архива, отчёт;
+  - черновик выпуска, если подпись на GitHub включена;
+  - проверка подписи перед публикацией;
+  - поиск, проверка и установка у пользователей.
+
+Только вы:
+  - номер версии и описание изменений;
+  - ключи и подпись (или разрешение подписать на GitHub);
+  - метка (тег) Git;
+  - проверка черновика и запуск публикации.
+
+Сам по себе никакой выпуск не публикуется.
+
+
+0. ОДИН РАЗ ПЕРЕД ПЕРВЫМ ВЫПУСКОМ
+---------------------------------
+Без этого шага программа честно пишет "This build cannot update itself".
+
+0.1. Создайте ключи подписи. Это можете сделать только вы.
+
+     .venv\Scripts\python.exe tools\update_keys.py create
+
+   Придумайте два разных пароля, не короче 12 символов. Появятся файлы
+   в папке %USERPROFILE%\Hermit-Signing-Keys:
+
+     root.pem          главный ключ. Нужен раз в два года или при замене
+     root-backup.pem   запасной главный ключ
+     release.pem       подписывает версии
+     timestamp.pem     подтверждает, что список версий свежий
+
+   root.pem и root-backup.pem скопируйте на две разные флешки и храните в
+   разных местах. Проверьте, что копии читаются, и уберите эти два файла
+   с компьютера. Пароли храните отдельно от файлов.
+
+   Если потерять оба главных ключа, заменить остальные будет нельзя: всем
+   пользователям придётся ставить новую версию вручную.
+   Никогда не добавляйте файлы .pem в Git и никому их не отправляйте.
+
+0.2. Откройте репозиторий для всех: GitHub, Settings, General, Change
+   repository visibility. Сейчас он закрытый, а Hermit обращается к GitHub без
+   пароля и закрытый репозиторий не видит. Сначала проверьте, что в истории
+   Git нет ничего личного.
+   Настройку "Immutable releases" не включайте: список версий в выпуске
+   update-metadata должен меняться.
+
+0.3. Опубликуйте пустой подписанный список версий:
+
+     gh release create update-metadata --prerelease --latest=false `
+       --title "Signed list of versions" `
+       --notes "Used by Hermit to find updates. Do not delete or change this release." `
+       (Get-ChildItem releases\update-metadata).FullName
+
+0.4. Добавьте в проект открытую часть ключей. Секретов в ней нет:
+
+     git add src/hermit/resources/update/root.json
+     git commit -m "feat(security): trust the release keys of Hermit"
+
+   Обновляться смогут только версии, собранные после этого шага.
+
+0.5. По желанию включите подпись на GitHub: docs\SIGNING.md, раздел "Signing on
+   GitHub". Безопаснее подписывать на своём компьютере, это описано ниже.
+
+
+1. ПОДГОТОВКА ВЕРСИИ
+--------------------
+     git switch main
+     git pull
+     git switch -c release/0.3.2-alpha.1
+
+Впишите изменения в CHANGELOG.md под заголовком такого вида:
+
+     ## 0.3.2-alpha.1 — 2027-01-15
+
+Этот текст увидят пользователи в окне обновления.
+
+
+2. НОМЕР ВЕРСИИ
+---------------
+Номер записан в одном месте, в файле src\hermit\__init__.py:
+
+     __version__ = "0.3.2-alpha.1"
+
+     0.3.2-alpha.1   увидят те, кто выбрал канал Alpha
+     0.3.2-beta.1    каналы Beta и Alpha
+     0.3.2           все
+
+Новый номер всегда больше прежнего. Проверка:
+
+     .venv\Scripts\python.exe tools\release.py tag v0.3.2-alpha.1
+
+
+3. ТЕСТЫ
+--------
+     .venv\Scripts\python.exe -m ruff check .
+     .venv\Scripts\python.exe -m ruff format --check .
+     .venv\Scripts\python.exe -m pytest -n auto -m "not network"
+     .venv\Scripts\python.exe -m pytest -n 3 -m network
+     .venv\Scripts\python.exe -m pytest -n 1 -m tor
+
+Последняя команда использует настоящую сеть Tor. На GitHub её нет, поэтому
+запускайте её сами.
+
+
+4. СБОРКА
+---------
+     powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1 -Release
+
+Прежняя сборка dist\Hermit будет переименована, а не удалена.
+Затем проверка готовой программы, около пяти минут:
+
+     powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1
+     powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1
+
+
+5. ФАЙЛЫ ВЫПУСКА
+----------------
+Они лежат в папке releases\v0.3.2-alpha.1:
+
+     Hermit-v0.3.2-alpha.1-Windows-x64.zip
+     SHA256SUMS
+     RELEASE_NOTES.md
+     RELEASE_REPORT.txt
+
+Прочитайте отчёт:
+
+     notepad releases\v0.3.2-alpha.1\RELEASE_REPORT.txt
+
+Строка "Automatic updates" не должна говорить "NOT SET UP". Если говорит,
+вернитесь к шагу 0.
+
+
+6. ПОДПИСЬ
+----------
+Если выпуск собирает GitHub (шаги 7 и 8), подписывайте именно его архив:
+сначала выполните шаги 7 и 8, потом вернитесь сюда.
+
+     gh release download update-metadata --dir releases\update-metadata --clobber
+     .venv\Scripts\python.exe tools\sign_release.py sign releases\v0.3.2-alpha.1
+     .venv\Scripts\python.exe tools\sign_release.py check releases\v0.3.2-alpha.1
+
+Первая команда берёт с GitHub нынешний список версий. Вторая спросит пароль от
+release.pem. Третья проверяет результат так же, как программа пользователя.
+Рядом с архивом появится SHA256SUMS.sig. В интернет ничего не отправляется.
+
+
+7. МЕТКА GIT
+------------
+Отправьте ветку, дождитесь зелёных тестов и объедините её с main. Затем:
+
+     git switch main
+     git pull
+     git tag -a v0.3.2-alpha.1 -m "Hermit 0.3.2-alpha.1"
+     git push origin v0.3.2-alpha.1
+
+
+8. АВТОМАТИЧЕСКАЯ СБОРКА НА GITHUB
+----------------------------------
+Она начинается сама после отправки метки. Наблюдать:
+
+     gh run list --workflow release.yml
+     gh run watch
+
+а) Подпись на GitHub включена. Процесс остановится на шаге "sign" и попросит
+   разрешения. Разрешите, и появится подписанный черновик.
+
+б) Подпись на своём компьютере. Процесс закончится после сборки. Если папка
+   releases\v0.3.2-alpha.1 уже есть после шага 4, сначала переименуйте её.
+   Скачайте архив, вместо НОМЕР подставьте номер из gh run list:
+
+     Rename-Item releases\v0.3.2-alpha.1 v0.3.2-alpha.1-local
+     gh run download НОМЕР --name unsigned-release --dir releases
+
+   Выполните шаг 6. Потом создайте черновик:
+
+     gh release create v0.3.2-alpha.1 --draft --verify-tag --prerelease `
+       --latest=false --title "Hermit v0.3.2-alpha.1" `
+       --notes-file releases\v0.3.2-alpha.1\RELEASE_NOTES.md `
+       (Get-ChildItem releases\v0.3.2-alpha.1, releases\update-metadata).FullName
+
+   Для обычной версии, например 0.3.2, уберите --prerelease и --latest=false.
+
+
+9. ПУБЛИКАЦИЯ
+-------------
+Откройте черновик на странице Releases и проверьте номер, описание и файлы:
+архив, SHA256SUMS, SHA256SUMS.sig и файлы .json. Затем запустите публикацию:
+
+     gh workflow run release.yml -f tag=v0.3.2-alpha.1
+     gh run watch
+
+GitHub ещё раз проверит подписи, откроет выпуск и только потом обновит список
+версий. Если проверка не пройдёт, ничего не опубликуется.
+
+То же вручную, если Actions недоступны. Порядок важен, timestamp последним:
+
+     gh release edit v0.3.2-alpha.1 --draft=false
+     gh release upload update-metadata --clobber `
+       (Get-ChildItem releases\update-metadata -Exclude timestamp.json).FullName
+     gh release upload update-metadata --clobber `
+       releases\update-metadata\timestamp.json
+
+
+10. ВИДЯТ ЛИ НОВУЮ ВЕРСИЮ ПОЛЬЗОВАТЕЛИ
+--------------------------------------
+Запустите предыдущую версию Hermit, лучше на другом компьютере или с отдельной
+папкой данных:
+
+     Hermit.exe --data-dir D:\Temp\hermit-check
+
+Settings, Updates, Check for updates. Должно появиться "Update available" и
+номер новой версии. Нажмите Update now, затем Restart and update. После
+перезапуска номер версии показан в Settings, раздел About.
+
+Только после этой проверки можно говорить, что автообновление работает.
+Остальные пользователи узнают о версии при своей следующей проверке, обычно
+в течение 12 часов.
+
+
+11. ЕСЛИ ВЫПУСК ОКАЗАЛСЯ ПЛОХИМ
+-------------------------------
+Черновик ещё не опубликован: удалите черновик на странице Releases, исправьте
+ошибку и выпустите следующий номер.
+
+Версия уже опубликована: отзовите её. Hermit перестанет её предлагать.
+
+     gh release download update-metadata --dir releases\update-metadata --clobber
+     .venv\Scripts\python.exe tools\sign_release.py withdraw 0.3.2-alpha.1
+     gh release upload update-metadata --clobber `
+       (Get-ChildItem releases\update-metadata -Exclude timestamp.json).FullName
+     gh release upload update-metadata --clobber `
+       releases\update-metadata\timestamp.json
+
+Затем выпустите исправленную версию с большим номером. У тех, кто уже
+обновился, старая версия сама не вернётся. Файлы опубликованной версии никогда
+не заменяйте: подпись перестанет совпадать.
+
+Если новая версия не запускается, Hermit у пользователя сам вернёт прежнюю.
+Отзовите её всё равно.
+
+Украден или потерян release.pem: docs\SIGNING.md, раздел "Replace a key". Нужен
+главный ключ с флешки.
+
+
+12. РАЗ В ДВА МЕСЯЦА
+--------------------
+Подпись списка версий действует 60 дней. Если за это время не было выпусков:
+
+     gh release download update-metadata --dir releases\update-metadata --clobber
+     .venv\Scripts\python.exe tools\sign_release.py renew
+     gh release upload update-metadata --clobber `
+       releases\update-metadata\timestamp.json
+
+Если забыть, программа продолжит работать, но не сможет искать обновления, пока
+вы не продлите подпись. Сроки показывает команда:
+
+     .venv\Scripts\python.exe tools\update_keys.py show

@@ -13,6 +13,8 @@ Read `docs/ARCHITECTURE.md` first. The rules below protect decisions that are ea
 powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1
 powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1       # opens windows for two minutes
 powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1   # the same with the real Tor network
+powershell -ExecutionPolicy Bypass -File tools\packaged_update_test.ps1 DIRECTORY   # needs builds, see docs/TESTING.md
+.venv\Scripts\python.exe tools\lock_requirements.py   # after an update of a package, asks PyPI
 ```
 
 ## Rules
@@ -31,6 +33,18 @@ powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1   # the sam
 - **Tor.** Outgoing TCP connections are only opened by `network/connector.py`. Never add a way around the policy or
   `network/guard.py`, not even for a test. Only stop the Tor process that this instance has started. "Published" is not
   "reachable", and a running process is not a connection.
+- **Updates.** Only `network/update_transport.py` opens connections for them, through `connector.py` and `UpdatePolicy`.
+  Nothing decides about a version except the signed metadata, not even the GitHub API. No setting, option or variable may skip a
+  verification. `updater/` imports neither Qt, RNS nor `hermit.network`, and never opens a connection.
+- **Installing.** Never overwrite or delete a file that `release.json` of an old version does not list with the same hash. Write the
+  journal before every step. `Hermit.exe` is replaced last, in one operation. A missing connection is no reason to go back.
+- **Signing keys.** Never create, read, move or print the keys of the project, and never commit a `.pem` file. Tests make their
+  own keys. Never publish, tag, merge or push without the explicit permission of the owner.
+- **Workflows.** Pin actions to a commit. Secrets only in the single step that signs, and never in a workflow for pull
+  requests. `tests/unit/test_workflows.py` checks this.
+- **Replies** name a message with its LXMF id, or in groups with its random id and the author, never with a number of the
+  database. Look it up only in the same conversation. Never ask others for a missing original. A quotation of
+  the sender is unverified, and members get no quotation of a message from before they joined.
 - **Tor files.** They only come from the Tor Project, with a valid signature and pinned checksums. See
   `docs/BUILDING.md`. Never commit them.
 - **Access.** Expiration, uses, revocation and removal are decided by the host in `core/access_service.py`. Do not offer
@@ -55,9 +69,10 @@ powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1   # the sam
 - **Do not raise the versions of `rns` or `lxmf`** without checking every point in
   `network/rns_compat.py` and running the network tests.
 - **New files in the build** have to be allowed in `tools/release_manifest.json`. Look at them first.
+- **The version** is only written in `src/hermit/__init__.py`, and has a section in `CHANGELOG.md`.
 - **Colours, sizes and texts** belong in `ui/theme.py`, `dark.qss` and `ui/strings.py`.
 - **Tests** never use the real profile. Mocked tests are not evidence that the network works.
 - Never commit identities, databases, logs or anything from a profile folder.
 - **Deleting.** Scripts and Hermit itself never delete user data, copies of a database or old builds without
   a question. Name the exact path instead.
-- Out of scope for 0.3: files, calls, propagation nodes, Tor bridges, camera, plugins, telemetry.
+- Out of scope for 0.3: updates on other systems than Windows, files, calls, propagation nodes, Tor bridges, camera, plugins, telemetry.
