@@ -20,7 +20,8 @@ Before the first event, Hermit opens a link to the other address and sends the R
 `/hermit/capabilities`. The answer is `[version, [features]]`, for example `[1, ["groups", "receipts", "replies"]]`.
 Programs that do not know the request do not answer, and then get no events. Hermit only answers
 somebody who is allowed to write to the user. A positive result is kept for 30 days, a missing
-answer for 12 hours. Any received event also ends an earlier negative result.
+answer for 12 hours. Any received event also ends an earlier negative result. Silence only counts on a link that was opened for
+the question, because Reticulum can believe for minutes that an older link is still open.
 
 ## Types
 
