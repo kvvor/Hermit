@@ -151,8 +151,11 @@ def make_certificate(directory: Path) -> tuple[Path, Path]:
 class GitHub:
     """Answers like GitHub: a list of releases, and downloads that lead to another address."""
 
-    def __init__(self, directory: Path) -> None:
-        self.authority, private = make_certificate(directory)
+    def __init__(self, directory: Path, port: int = 0) -> None:
+        if (directory / "authority.crt").exists():  # Builds for tests already contain it.
+            self.authority, private = directory / "authority.crt", directory / "server-private.txt"
+        else:
+            self.authority, private = make_certificate(directory)
         #: tag -> name of the file -> content
         self.files: dict[str, dict[str, bytes]] = {METADATA_TAG: {}}
         self.drafts: set[str] = set()
@@ -182,7 +185,7 @@ class GitHub:
             def handle_error(self, *_: object) -> None:
                 """Clients end connections on purpose."""
 
-        self._server = Server(("127.0.0.1", 0), Handler)
+        self._server = Server(("127.0.0.1", port), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.authority, private)
         self._server.socket = context.wrap_socket(self._server.socket, server_side=True)

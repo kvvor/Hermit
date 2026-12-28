@@ -81,3 +81,4 @@ ignore = ["RUF001", "RUF002", "RUF003"]  # Cyrillic and typographic characters a
 [tool.ruff.lint.per-file-ignores]
 "tools/*" = ["T20"]
 "tests/integration/*" = ["T20"]
+"tests/packaged_update.py" = ["T20"]
