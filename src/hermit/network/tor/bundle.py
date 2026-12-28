@@ -31,10 +31,11 @@ class TorBundle:
 
     @classmethod
     def find(cls) -> "TorBundle":
-        """The bundle beside Hermit.exe, or the one of ``tools/fetch_tor.py`` while developing."""
+        """The bundle of this version, or the one of ``tools/fetch_tor.py`` while developing."""
         manifest = load_manifest()
         if getattr(sys, "frozen", False):
-            return cls(Path(sys.executable).resolve().parent / "tor", manifest)
+            # Beside the libraries. An update never changes the files of a running version.
+            return cls(Path(sys._MEIPASS) / "tor", manifest)
         root = Path(__file__).resolve().parents[4]
         return cls(root / "vendor" / f"tor-{manifest['version']}", manifest)
 

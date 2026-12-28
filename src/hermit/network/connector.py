@@ -5,7 +5,7 @@ import socket
 from collections.abc import Callable
 
 from hermit.core.errors import BlockedError, NetworkError
-from hermit.core.network_policy import NO_DIRECT, NetworkPolicy
+from hermit.core.network_policy import NO_DIRECT, NetworkPolicy, UpdatePolicy
 from hermit.models.network_profile import Transport, is_onion_name
 from hermit.network.tor.manager import TorManager
 
@@ -50,6 +50,28 @@ class Connector:
                 raise BlockedError(NO_DIRECT)
             self._policy.authorize_connection(host)
             connection = socket.create_connection((host, port), timeout=_DIRECT_TIMEOUT)
-        connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        connection.settimeout(None)
-        return connection
+        return _prepared(connection)
+
+    def open_for_updates(
+        self, host: str, port: int, permission: UpdatePolicy, is_cancelled: Callable[[], bool]
+    ) -> socket.socket:
+        """Return an open connection to GitHub. Only the update service uses this.
+
+        A private network has no other connection to the Internet, so the permission of the user
+        is what counts there. With Tor, these connections use circuits of their own: nobody
+        should see that the visitor of GitHub also takes part in a Reticulum network.
+        """
+        permission.authorize()
+        if permission.transport is not self._policy.transport:
+            raise BlockedError(NO_DIRECT)
+        if self._tor is not None:
+            if not self._tor.wait_until_ready(is_cancelled):
+                raise NetworkError(CANCELLED)
+            return _prepared(self._tor.connect(host, port, purpose="updates"))
+        return _prepared(socket.create_connection((host, port), timeout=_DIRECT_TIMEOUT))
+
+
+def _prepared(connection: socket.socket) -> socket.socket:
+    connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    connection.settimeout(None)
+    return connection

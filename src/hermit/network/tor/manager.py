@@ -133,13 +133,22 @@ class TorManager:
                 self._changed.wait(0.5)
         return True
 
-    def connect(self, host: str, port: int, timeout: float = CONNECT_TIMEOUT) -> socket.socket:
-        """Open a connection through Tor. The name is resolved by Tor and never by this computer."""
+    def connect(
+        self,
+        host: str,
+        port: int,
+        timeout: float = CONNECT_TIMEOUT,
+        purpose: str = "hermit",
+    ) -> socket.socket:
+        """Open a connection through Tor. The name is resolved by Tor and never by this computer.
+
+        Connections with a different ``purpose`` never share a circuit.
+        """
         socks_port = self._socks_port
         if socks_port is None:
             raise NetworkError("Tor is not connected.")
         proxy = Proxy(
-            ProxyType.SOCKS5, "127.0.0.1", socks_port, "hermit", self._isolation, rdns=True
+            ProxyType.SOCKS5, "127.0.0.1", socks_port, purpose, self._isolation, rdns=True
         )
         try:
             return proxy.connect(host, port, timeout=timeout)

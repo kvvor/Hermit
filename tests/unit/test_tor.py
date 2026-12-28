@@ -4,8 +4,6 @@ import json
 import os
 import signal
 import socket
-import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -18,7 +16,6 @@ from hermit.core.network_policy import NetworkPolicy
 from hermit.models.network_profile import Transport
 from hermit.models.tor import OnionState, TorState
 from hermit.network.connector import Connector
-from hermit.network.tor import manager as manager_module
 from hermit.network.tor.bundle import TorBundle, load_manifest
 from hermit.network.tor.configuration import TorDirectories, render_torrc
 from hermit.network.tor.control import ControlConnection, ControlError, parse_pairs
@@ -28,32 +25,6 @@ from hermit.utils.onion import is_onion_address
 
 SCRIPT = Path(fake_tor.__file__)
 ONION = f"{fake_tor.ONION}.onion"
-
-
-class Process(subprocess.Popen):
-    """Runs the script in this process id, without the launcher of the virtual environment."""
-
-    def __init__(self, command, **options) -> None:
-        super().__init__([sys._base_executable, str(SCRIPT), *command[1:]], **options)
-
-
-class Bundle(TorBundle):
-    def verify(self) -> None: ...
-
-
-@pytest.fixture
-def tor(tmp_path, monkeypatch):
-    monkeypatch.setattr(manager_module.subprocess, "Popen", Process)
-    monkeypatch.setattr(manager_module, "RESTART_PAUSES", (0.05,))
-    directories = TorDirectories(tmp_path / "tor")
-    directories.create()
-    (directories.runtime / "targets.json").write_text("{}", "utf-8")
-    manager = TorManager(Bundle(tmp_path, load_manifest()), directories)
-    manager.runtime = directories.runtime
-    yield manager
-    (directories.runtime / "hang").unlink(missing_ok=True)
-    manager.stop()
-    assert manager.process_id is None
 
 
 def wait(condition, timeout: float = 15.0) -> None:
@@ -297,7 +268,7 @@ def test_replaced_service_is_removed_even_if_it_was_just_being_created(tor):
 
 
 def test_two_instances_do_not_share_anything(tor, tmp_path):
-    other = TorManager(Bundle(tmp_path, load_manifest()), TorDirectories(tmp_path / "other"))
+    other = TorManager(tor._bundle, TorDirectories(tmp_path / "other"))
     tor.start()
     other.start()
     assert tor.wait_until_ready(lambda: False) and other.wait_until_ready(lambda: False)

@@ -22,6 +22,7 @@ from hermit.models.network_profile import (
     Transport,
     is_onion_name,
 )
+from hermit.models.update import Obstacle
 
 NO_DIRECT = "Hermit has blocked a direct connection, because this network only uses Tor."
 NO_LOOKUP = "Hermit has blocked a name lookup outside of Tor."
@@ -30,6 +31,7 @@ NO_LAN = "Local discovery is not allowed in this network."
 ONION_NEEDS_TOR = (
     "An onion address can only be reached through Tor. Choose “Tor” as the connection transport."
 )
+NO_UPDATES = "Hermit does not look for updates in this network."
 TOR_NEEDS_PUBLIC_ADDRESS = (
     "This address only exists on a local network or a VPN, so Tor cannot reach it. Choose "
     "“Direct TCP”, or ask the host for an address on the Internet."
@@ -86,6 +88,31 @@ class NetworkPolicy:
     def authorize_listening(self, address: str) -> None:
         if not (self.allows_listening or is_this_computer(address)):
             raise BlockedError(NO_LISTENING)
+
+
+@dataclass(frozen=True, slots=True)
+class UpdatePolicy:
+    """Whether Hermit may ask GitHub for a new version, and which way it has to take.
+
+    ``transport`` is always the one of the network. There is no other way if that one fails.
+    """
+
+    transport: Transport
+    obstacle: Obstacle | None = None
+
+    @classmethod
+    def for_profile(cls, profile: NetworkProfile, *, consent: bool) -> "UpdatePolicy":
+        """``consent`` is the permission of the user for this one private network."""
+        obstacle = None
+        if profile.mode is NetworkMode.LOCAL_ONLY:
+            obstacle = Obstacle.LOCAL_ONLY
+        elif profile.mode is NetworkMode.PRIVATE and not consent:
+            obstacle = Obstacle.NEEDS_CONSENT
+        return cls(profile.transport, obstacle)
+
+    def authorize(self) -> None:
+        if self.obstacle is not None:
+            raise BlockedError(NO_UPDATES)
 
 
 def check_endpoint(transport: Transport, host: str) -> None:

@@ -49,6 +49,22 @@ class NetworkError(HermitError):
     """The network stack could not be started or used."""
 
 
+class UpdateError(HermitError):
+    """A new version could not be found, downloaded or installed."""
+
+
+class UpdateConnectionError(UpdateError):
+    """The connection to GitHub failed. It is worth trying again."""
+
+
+class UpdateCancelledError(UpdateError):
+    """The user or the end of the program has stopped it."""
+
+
+class UntrustedUpdateError(UpdateError):
+    """Something about an update is not signed as expected. It is never installed."""
+
+
 class BlockedError(NetworkError, PermissionError):
     """The network policy of the open profile does not allow a connection.
 

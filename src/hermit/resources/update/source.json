@@ -1,0 +1,11 @@
+{
+  "repository": "kvvor/Hermit",
+  "api": "https://api.github.com",
+  "web": "https://github.com",
+  "hosts": [
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com"
+  ]
+}
