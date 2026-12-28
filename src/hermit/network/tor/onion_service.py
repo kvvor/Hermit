@@ -35,6 +35,8 @@ class OnionService:
         self._was_published = False
         self._is_reachable = False
         self._problem: str | None = None
+        #: Services that Tor has published before its answer with the address was read.
+        self._published_early: set[str] = set()
 
     @property
     def status(self) -> OnionStatus:
@@ -47,6 +49,7 @@ class OnionService:
         """Create the service with its stored key, or let Tor create a new key."""
         with self._lock:
             self._state, self._problem = OnionState.CREATING, None
+            self._published_early.clear()
         key = f"{KEY_TYPE}:{self._key}" if self._key else f"NEW:{KEY_TYPE}"
         flags = "Flags=DiscardPK " if self._key else ""
         try:
@@ -69,7 +72,10 @@ class OnionService:
             raise ControlError("The onion service could not be created.") from exc
         with self._lock:
             self._address, self._state = address, OnionState.PUBLISHING
+            is_published = values["ServiceID"] in self._published_early
         log.info("The onion service was created and is being published")
+        if is_published:
+            self.handle_event(["HS_DESC", "UPLOADED", values["ServiceID"]])
 
     def remove(self, control: ControlConnection | None) -> None:
         address = self._address
@@ -96,11 +102,16 @@ class OnionService:
             self._is_reachable = self._state is OnionState.PUBLISHED
 
     def handle_event(self, words: list[str]) -> bool:
-        """``HS_DESC <action> <address> …`` from Tor. Return whether something has changed."""
-        if len(words) < 3 or f"{words[2]}.onion" != self._address:
+        """``HS_DESC <action> <address> …`` from Tor. Return whether something has changed.
+
+        Events arrive on another thread than the answer to :meth:`create`, and can overtake it.
+        """
+        if len(words) < 3 or words[1] != "UPLOADED":
             return False
         with self._lock:
-            if words[1] == "UPLOADED" and self._state is OnionState.PUBLISHING:
+            if self._state is OnionState.CREATING:
+                self._published_early.add(words[2])
+            elif self._state is OnionState.PUBLISHING and f"{words[2]}.onion" == self._address:
                 self._state, self._was_published = OnionState.PUBLISHED, True
                 log.info("The onion service is published")
                 return True

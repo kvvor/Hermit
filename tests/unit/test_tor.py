@@ -329,3 +329,21 @@ def test_connector_needs_tor_for_a_tor_policy_and_refuses_onions_without_it():
         direct.open(ONION, 4242, lambda: False)
     with pytest.raises(BlockedError):
         Connector(NetworkPolicy(allows_lan=True)).open("192.0.2.1", 80, lambda: False)
+
+
+def test_event_that_overtakes_the_answer_with_the_address_is_not_lost():
+    """Both come from the same connection, but are handled on different threads."""
+    service = OnionService(1, 4242, None, lambda *_: None)
+
+    class Control:
+        is_closed = False
+
+        def request(self, _command: str) -> list[str]:
+            assert not service.handle_event(["HS_DESC", "UPLOADED", "somebody-else"])
+            assert not service.handle_event(["HS_DESC", "UPLOADED", ONION.removesuffix(".onion")])
+            return [f"ServiceID={ONION.removesuffix('.onion')}", "PrivateKey=ED25519-V3:x"]
+
+    service.create(Control())
+    assert (service.status.state, service.status.address) == (OnionState.PUBLISHED, ONION)
+    service.interrupted()
+    assert service.status.state is OnionState.INTERRUPTED
