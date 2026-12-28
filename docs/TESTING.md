@@ -23,8 +23,10 @@ The network tests need four addresses with a proof of work. They are computed on
 run, which takes a few minutes, and kept in `.pytest_cache`. No test contacts a public node. After every
 scenario the logs of all nodes are searched for network passwords, invitations, onion addresses and message texts.
 
-The Tor tests only connect Hermit to itself, with one exception: one test asks for a connection to
-`www.torproject.org:443` through Tor and closes it again, to check name lookup and exits. During the tests the
+The Tor tests only connect Hermit to itself, with two exceptions: one test asks for a connection to
+`www.torproject.org:443` through Tor and closes it again, to check name lookup and exits, and asks GitHub for the releases of
+Hermit like the update service does. The public list of Tor relays is kept in `.pytest_cache`, because every new profile would download
+it again. The first run, and `packaged_tor_test.ps1`, begin without it. During the tests the
 connection tables of Windows are read, to see that Hermit has no connection outside of this computer. The
 unit tests of the Tor process use a small replacement for `tor.exe`, and prove nothing about the real one.
 

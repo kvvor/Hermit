@@ -5,6 +5,7 @@ contact any public Reticulum node.
 """
 
 import time
+from pathlib import Path
 
 import groups
 import pytest
@@ -24,6 +25,28 @@ from hermit.network.tor.onion_service import OnionService
 pytestmark = pytest.mark.tor
 
 TOR_TIMEOUT = 150.0
+
+
+@pytest.fixture
+def relays(pytestconfig):
+    return tor_tools.RelayList(Path(pytestconfig.cache.mkdir("hermit-test-tor")))
+
+
+@pytest.fixture
+def private(private, relays):
+    """The same as for other networks, but Tor does not begin without any knowledge."""
+    start, names = private.start, set()
+
+    def start_with_relays(name, *options):
+        names.add(name)
+        relays.give(private.directory / name / "tor")
+        return start(name, *options)
+
+    private.start = start_with_relays
+    yield private
+    private.stop_all()
+    for name in names:
+        relays.keep(private.directory / name / "tor")
 
 
 def wait_onion(host) -> str:
@@ -227,9 +250,10 @@ def test_new_onion_address_needs_a_new_invitation(private):
     assert wait_onion(alice) == new
 
 
-def test_public_network_through_tor(prepared, tmp_path, hub):
+def test_public_network_through_tor(prepared, tmp_path, hub, relays):
     """The public mode with a node of our own. It contains no Hermit code, and is reached through
     an onion address. A name on the Internet is resolved by Tor and not by this computer."""
+    relays.give(tmp_path / "node-tor")
     tor = TorManager(TorBundle.find(), TorDirectories(tmp_path / "node-tor"))
     service = OnionService(hub.port, 4242, None, lambda _key, _address: None)
     tor.set_service(service)
@@ -252,6 +276,7 @@ def test_public_network_through_tor(prepared, tmp_path, hub):
                 port=4242,
             )
             app.close()
+            relays.give(tmp_path / name / "tor")
             agents.append(Agent(tmp_path / name, "--saved"))
         alice, bob = agents
         watch = tor_tools.Watch(alice.process_id, bob.process_id)

@@ -3,8 +3,38 @@
 import csv
 import io
 import ipaddress
+import shutil
 import subprocess
 import time
+from pathlib import Path
+
+#: The list of all relays. It is public, the same for everybody, and signed by the Tor network. Tor
+#: checks it again. Nothing in these files belongs to a user, an onion service or a guard.
+RELAY_FILES = ("cached-certs", "cached-microdesc-consensus", "cached-microdescs.new")
+
+
+class RelayList:
+    """Keeps the list between tests, as Hermit itself does between two starts.
+
+    Each new profile would otherwise download several megabytes from the Tor network again.
+    """
+
+    def __init__(self, cache: Path) -> None:
+        self._cache = cache
+
+    def give(self, tor_directory: Path) -> None:
+        data = tor_directory / "data"
+        if not (data / RELAY_FILES[1]).exists() and (self._cache / RELAY_FILES[1]).exists():
+            data.mkdir(parents=True, exist_ok=True)
+            for name in RELAY_FILES:
+                shutil.copyfile(self._cache / name, data / name)
+
+    def keep(self, tor_directory: Path) -> None:
+        """Only called after Tor has ended."""
+        files = [tor_directory / "data" / name for name in RELAY_FILES]
+        if all(file.exists() for file in files) and files[2].stat().st_size > 3_000_000:
+            for file in files:
+                shutil.copyfile(file, self._cache / file.name)
 
 
 def _run(*command: str) -> str:
