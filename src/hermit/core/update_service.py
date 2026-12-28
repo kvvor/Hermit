@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, replace
 from enum import Enum, auto
 from pathlib import Path
@@ -354,6 +355,10 @@ class UpdateService:
             raise UpdateError(NOT_PUBLISHED)
 
     def _offer(self, releases: Sequence[SignedRelease]) -> None:
+        for entry in releases:
+            if parse_version(entry.version) <= self._installed:
+                with suppress(OSError):  # Another program reads it. There will be a next time.
+                    Download(self._downloads, entry).discard()
         release = self._newest(releases)
         state = UpdateState.IDLE if release is None else UpdateState.AVAILABLE
         checks: tuple[UpdateCheck, ...] = ()

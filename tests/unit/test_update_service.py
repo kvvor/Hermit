@@ -432,6 +432,25 @@ def test_download_gives_up_and_can_be_continued(desk):
     assert "Range" in desk.github.requests[requests][1]
 
 
+def test_archive_of_the_installed_version_is_removed(desk, monkeypatch):
+    desk.publish(NEW)
+    desk.start()
+    desk.check()
+    desk.service.download()
+    desk.wait_for(UpdateState.READY)
+    desk.stop()
+    downloads = desk.tmp_path / "updates" / "downloads"
+    assert len(list(downloads.iterdir())) == 1
+    # The old version keeps it, also after another start.
+    desk.start()
+    desk.wait_for(UpdateState.READY)
+    desk.stop()
+    monkeypatch.setitem(globals(), "INSTALLED", NEW)
+    desk.start()
+    wait(lambda: not list(downloads.iterdir()))
+    assert desk.status.state is UpdateState.IDLE
+
+
 def test_cancelled_download(desk):
     desk.publish(NEW)
     desk.github.delay = 0.05
