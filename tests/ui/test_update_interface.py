@@ -163,6 +163,8 @@ def test_notice_leads_to_the_settings(service, window, app):
 def test_details_are_the_real_ones(dialog):
     values = (dialog.version.text(), dialog.package_size.text(), dialog.channel.text())
     assert values == (NEW, "68.4 MB", "Alpha")
+    # A name would hide the value from a screen reader.
+    assert not any(value.accessibleName() for value in (dialog.version, dialog.package_size))
     assert "Something new" in dialog.notes.toPlainText()
     assert not dialog.progress_section.isVisible() and not dialog.checks_section.isVisible()
 

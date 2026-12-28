@@ -108,7 +108,6 @@ class UpdateDialog(BaseDialog):
         value = label(selectable=True)
         self._values.addWidget(label(name, "secondary"), number, 0)
         self._values.addWidget(value, number, 1)
-        value.setAccessibleName(name)
         return value
 
     def _add_check(self, text: str) -> QWidget:

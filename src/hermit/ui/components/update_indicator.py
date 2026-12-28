@@ -1,8 +1,8 @@
 """The new version in the sidebar."""
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QKeyEvent, QMouseEvent
-from PySide6.QtWidgets import QFrame, QGridLayout
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import QGridLayout, QPushButton
 
 from hermit.models.update import UpdateState, UpdateStatus
 from hermit.ui import icons, strings
@@ -14,10 +14,8 @@ _ICONS = {UpdateState.READY: "restart", UpdateState.FAILED: "warning"}
 _SIZE = QSize(18, 18)
 
 
-class UpdateIndicator(QFrame):
+class UpdateIndicator(QPushButton):
     """A button with two lines. It stays until the update is installed or skipped."""
-
-    clicked = Signal()
 
     def __init__(self) -> None:
         super().__init__(objectName="update")
@@ -34,6 +32,14 @@ class UpdateIndicator(QFrame):
         layout.addWidget(self.headline, 0, 1)
         layout.addWidget(self.detail, 1, 1)
         layout.setColumnStretch(1, 1)
+        for part in (self._icon, self.headline, self.detail):
+            part.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def sizeHint(self) -> QSize:
+        return self.layout().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        return self.layout().minimumSize()
 
     def set_status(self, status: UpdateStatus, *, notify: bool) -> None:
         """``notify`` is the preference of the user. It does not hide what they have started."""
@@ -63,13 +69,9 @@ class UpdateIndicator(QFrame):
         self._icon.setPixmap(icon.pixmap(_SIZE, self.devicePixelRatioF()))
         self.show()
 
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if self.rect().contains(event.position().toPoint()):
-            self.clicked.emit()
-
     def keyPressEvent(self, event: QKeyEvent) -> None:
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
-            self.clicked.emit()
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):  # Only the space bar is built in.
+            self.click()
             return
         super().keyPressEvent(event)
 
