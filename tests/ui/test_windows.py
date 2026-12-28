@@ -603,6 +603,7 @@ def test_lists_and_menus_use_the_font_of_the_application(window, qtbot):
 
 
 def test_dialogs_open_quickly_during_the_proof_of_work(window, app, qtbot):
+    """The time depends on the computer, so it is compared with that of Python's own setting."""
     stop = threading.Event()
 
     def calculate():  # The same kind of work as in RNS: many short hashes.
@@ -612,17 +613,21 @@ def test_dialogs_open_quickly_during_the_proof_of_work(window, app, qtbot):
     interval = sys.getswitchinterval()
     thread = threading.Thread(target=calculate)
     thread.start()
-    durations = []
+
+    def seconds_to_open() -> float:
+        start = time.perf_counter()
+        window.open_settings()
+        window.settings_dialog.grab()
+        duration = time.perf_counter() - start
+        window.settings_dialog.close()
+        return duration
+
     try:
+        unprepared = seconds_to_open()
         keep_interface_responsive()
-        for _ in range(5):
-            start = time.perf_counter()
-            window.open_settings()
-            window.settings_dialog.grab()
-            durations.append(time.perf_counter() - start)
-            window.settings_dialog.close()
+        durations = [seconds_to_open() for _ in range(5)]
     finally:
         stop.set()
         thread.join()
         sys.setswitchinterval(interval)
-    assert statistics.median(durations) < 0.4
+    assert statistics.median(durations) < min(1.5, unprepared / 3)

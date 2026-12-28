@@ -9,7 +9,18 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from fakes import Services
+from hermit.network import guard
 from hermit.storage.database import Database
+
+
+@pytest.fixture(autouse=True)
+def kill_switch_of_this_test_only(monkeypatch):
+    """Every test starts like a new process.
+
+    Hermit never switches the kill switch off again. In the tests, many applications share one
+    process, and the profile of an earlier one must not decide what a later one may do.
+    """
+    monkeypatch.setattr(guard, "_policy", None)
 
 
 @pytest.fixture
