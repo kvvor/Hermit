@@ -3,7 +3,8 @@
     python plain_lxmf.py CONFIG_DIR IDENTITY_FILE PORT RECIPIENT TEXT STOP_FILE
 
 It announces itself, sends one message as soon as the recipient is known, and prints everything
-that it has received as JSON lines when STOP_FILE exists.
+that it has received as JSON lines when STOP_FILE exists. It answers every question with the reply
+fields of LXMF.
 """
 
 import json
@@ -39,15 +40,15 @@ def main() -> None:
     source = router.register_delivery_identity(
         RNS.Identity.from_file(identity_file), display_name="Other program"
     )
-    received = []
-    router.register_delivery_callback(
-        lambda message: received.append(
-            {
-                "text": message.content_as_string(),
-                "fields": [str(field) for field in message.fields],
-            }
-        )
-    )
+    received, questions = [], []
+
+    def on_message(message: LXMF.LXMessage) -> None:
+        content = message.content_as_string()
+        received.append({"text": content, "fields": [str(field) for field in message.fields]})
+        if content.endswith("?"):
+            questions.append(message)
+
+    router.register_delivery_callback(on_message)
     target, sent, announced_at = bytes.fromhex(recipient), False, 0.0
     while not Path(stop_file).exists():
         if time.monotonic() - announced_at > 5:
@@ -63,6 +64,14 @@ def main() -> None:
                 LXMF.LXMessage(destination, source, text, desired_method=LXMF.LXMessage.DIRECT)
             )
             sent = True
+        while questions:
+            question = questions.pop()
+            answer = LXMF.LXMessage(
+                question.source, source, "an answer", desired_method=LXMF.LXMessage.DIRECT
+            )
+            answer.fields[LXMF.FIELD_REPLY_TO] = question.hash
+            answer.fields[LXMF.FIELD_REPLY_QUOTE] = b"a wrong quotation"
+            router.handle_outbound(answer)
         time.sleep(0.1)
     for entry in received:
         print(json.dumps(entry), flush=True)

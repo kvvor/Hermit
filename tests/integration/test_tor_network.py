@@ -172,9 +172,17 @@ def test_group_of_three_in_an_onion_network(private):
     for agent in (bob, charlie):
         alice.add_contact(agent.data_dir.name.upper(), agent.address)
     group_id = groups.create_group(alice, bob, charlie, timeout=120)
-    for author, text in ((alice, "from Alice"), (charlie, "from Charlie")):
-        sent = groups.send(author, group_id, text)
-        groups.wait_progress(author, sent, timeout=120, total=2, delivered=2)
+    sent = groups.send(alice, group_id, "from Alice")
+    groups.wait_progress(alice, sent, timeout=120, total=2, delivered=2)
+    # Replies in the group and in a direct conversation (scenario E of 0.3.1).
+    original = groups.latest(charlie, group_id)
+    sent = groups.send(charlie, group_id, "from Charlie", original["id"])
+    groups.wait_progress(charlie, sent, timeout=120, total=2, delivered=2)
+    quoted = bob.wait_message("from Charlie")["reply"]["original"]
+    assert (quoted["excerpt"], quoted["sender_address"]) == ("from Alice", alice.address)
+    question = charlie.wait_message("directly to you")
+    charlie.wait_delivery(charlie.send(bob.address, "to me", question["id"]), timeout=90)
+    assert bob.wait_message("to me")["reply"]["original"]["excerpt"] == "directly to you"
     charlie.close()
     sent = groups.send(bob, group_id, "while Charlie is away")
     groups.wait_progress(bob, sent, timeout=120, delivered=1)

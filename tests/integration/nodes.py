@@ -274,8 +274,8 @@ class Agent:
     def add_contact(self, name: str, address: str) -> None:
         self.call("contacts.add", name, address)
 
-    def send(self, address: str, text: str) -> int:
-        return self.call("messaging.send", address, text)["id"]
+    def send(self, address: str, text: str, reply_to: int | None = None) -> int:
+        return self.call("messaging.send", address, text, reply_to)["id"]
 
     def wait_delivery(self, message_id: int, status: str = "DELIVERED", timeout: float = 45):
         return self.wait_event(

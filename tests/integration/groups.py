@@ -21,8 +21,8 @@ def create_group(owner, *members, timeout=45):
     return group_id
 
 
-def send(agent, group_id, text):
-    return agent.call("group_messages.send", group_id, text)["id"]
+def send(agent, group_id, text, reply_to=None):
+    return agent.call("group_messages.send", group_id, text, reply_to)["id"]
 
 
 def wait_progress(agent, message_id, timeout=45, **expected):
