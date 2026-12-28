@@ -91,6 +91,9 @@ found["replies"] = raw.execute("SELECT COUNT(*) FROM message_replies").fetchone(
 found["schema"] = raw.execute("PRAGMA user_version").fetchone()[0]
 raw.close()
 if os.environ["HERMIT_EXPECTED"] == "write":
+    # Nobody receives the reply, so the first real start says truthfully that it was not sent.
+    assert [row[2] for row in found["messages"]] == [None, "PENDING"], found["messages"]
+    found["messages"][1][2] = "FAILED"
     (data / "known.json").write_text(json.dumps(found), "utf-8")
 elif found != known:
     raise SystemExit(f"the data have changed:\n{known}\n{found}")
@@ -198,6 +201,7 @@ app.close()
 
     [void](Send-Server "restore broken")
     Press "me" "Try again" "Update not installed"
+    [void](Wait-Control "me" "Restart and update" "Button" "Ready to install" 120)
     Press "me" "Restart and update" "Ready to install"
     Wait-Successor "the previous version did not come back"
     if ((Get-Version) -ne "0.99.0-alpha.1") { throw "FAILED: Hermit.exe is version $(Get-Version)" }

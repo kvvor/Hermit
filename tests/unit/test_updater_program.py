@@ -271,3 +271,19 @@ def _read(files, url):
     if name not in files:
         raise FileNotFoundError(name)
     yield files[name]
+
+
+def test_helper_has_no_part_of_the_messenger_and_no_network():
+    script = (
+        "import sys, hermit.updater.main\n"
+        "from hermit.updates.metadata import SignedReleases\n"
+        "print(*sorted(sys.modules))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True, timeout=60
+    )
+    loaded = set(result.stdout.split())
+    unwanted = {"PySide6", "RNS", "LXMF", "python_socks", "hermit.network", "hermit.ui"}
+    assert not unwanted & loaded
+    core = {name for name in loaded if name.startswith("hermit.core.")}
+    assert core == {"hermit.core.errors", "hermit.core.release_version"}

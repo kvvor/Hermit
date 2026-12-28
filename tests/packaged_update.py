@@ -139,7 +139,6 @@ def serve(directory: Path) -> None:
     shutil.copytree(directory / "metadata", metadata)
     repository = UpdateRepository(metadata)
     github = GitHub(directory / "server", int((directory / "port.txt").read_text()))
-    github.delay = 0.0005
 
     def publish(kind: str) -> None:
         version = VERSIONS[kind]
