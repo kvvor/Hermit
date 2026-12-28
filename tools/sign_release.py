@@ -82,11 +82,13 @@ def sign(folder: Path, metadata: Path, key: Path) -> None:
     print(f"  2. everything in {metadata} to the release update-metadata, timestamp.json last")
 
 
-def check(folder: Path, metadata: Path) -> None:
-    """Do what an existing Hermit will do with these files."""
+def check(folder: Path, metadata: Path, present: Path | None = None) -> None:
+    """Do what an existing Hermit will do with these files, which may know ``present`` ones."""
     repository = UpdateRepository(metadata)
     archive, manifest = read_release(folder)
     repository.check_like_hermit(signing.trusted_root(), archive)
+    if present is not None:
+        _check_order(repository, UpdateRepository(present))
     if not check_checksums(folder / CHECKSUMS, repository.root.signed):
         raise RepositoryProblem(f"{CHECKSUMS}.sig was not made with the release key.")
     (listed,) = [
@@ -97,6 +99,19 @@ def check(folder: Path, metadata: Path) -> None:
     print("Signed description\n" + json.dumps(listed.to_dict(), indent=2, ensure_ascii=False))
     print(f"\n[ok] Hermit accepts version {manifest.version} as an update")
     print(f"[ok] {CHECKSUMS}.sig belongs to the release key")
+
+
+def _check_order(new: UpdateRepository, present: UpdateRepository) -> None:
+    """Copies of Hermit refuse everything that is older than what they have already seen."""
+    present.check_like_hermit(signing.trusted_root())
+    for role in ("root", "timestamp", "snapshot", "targets"):
+        before, after = getattr(present, role).signed.version, getattr(new, role).signed.version
+        if after < before or (after == before and role != "root"):
+            raise RepositoryProblem(
+                f"The published {role} has number {before}, this one has {after}. Something was "
+                "published after this release was signed. Sign it again with the present files."
+            )
+    print("[ok] The signed list continues the published one")
 
 
 def withdraw(version: str, metadata: Path, key: Path) -> None:
@@ -121,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("action", choices=["sign", "check", "withdraw", "renew"])
     parser.add_argument("release", nargs="?", help="a folder, or a version for “withdraw”")
     parser.add_argument("--metadata", type=Path, default=METADATA, help=f"default: {METADATA}")
+    parser.add_argument("--after", type=Path, help="for “check”: the files that are published now")
     parser.add_argument("--key", type=Path, help=f"default: release.pem in {KEYS}")
     arguments = parser.parse_args(argv)
     if (arguments.action == "renew") != (arguments.release is None):
@@ -129,7 +145,7 @@ def main(argv: list[str] | None = None) -> int:
     key = arguments.key or KEYS / "release.pem"
     actions = {
         "sign": lambda: sign(Path(arguments.release), metadata, key),
-        "check": lambda: check(Path(arguments.release), metadata),
+        "check": lambda: check(Path(arguments.release), metadata, arguments.after),
         "withdraw": lambda: withdraw(arguments.release.removeprefix("v"), metadata, key),
         "renew": lambda: renew(metadata, key),
     }

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 import zipfile
 
 import pytest
@@ -197,6 +198,21 @@ def test_replaced_key_is_accepted_by_existing_copies(ready, name, capsys):
     assert (ready.keys / f"{name}-3.pem").is_file()
     assert ready.manage("renew") == 0
     assert VERSION in ready.versions()
+
+
+def test_older_list_is_not_published_over_a_newer_one(ready, capsys, tmp_path):
+    present = tmp_path / "present"
+    shutil.copytree(ready.metadata, present)
+    folder = ready.release(VERSION)
+    assert ready.sign("sign", folder) == 0
+    assert ready.sign("check", folder, "--after", present) == 0
+    # Meanwhile, the workflow has renewed the published timestamp twice.
+    for _ in range(2):
+        UpdateRepository(present).refresh(
+            load_key((ready.keys / "timestamp.pem").read_bytes(), ONLINE.encode())
+        )
+    assert ready.sign("check", folder, "--after", present) == 1
+    assert "Sign it again" in capsys.readouterr().err
 
 
 def test_backup_replaces_a_lost_root_key(ready, tmp_path):
