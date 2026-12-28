@@ -1,0 +1,16 @@
+name: Environment of Hermit
+description: Python and exactly the packages of requirements-lock.txt, in .venv
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.12.10"
+    # Only pinned versions with pinned checksums, and without running any setup code of others.
+    - shell: pwsh
+      run: |
+        $PSNativeCommandUseErrorActionPreference = $true
+        python -m venv .venv
+        .venv\Scripts\python.exe -m pip install --require-hashes --only-binary :all: -r requirements-lock.txt
+        .venv\Scripts\python.exe -m pip install --no-deps --no-build-isolation -e .

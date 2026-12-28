@@ -1,0 +1,43 @@
+name: Renew the list of versions
+
+# The signature that nothing newer exists ends after 60 days, so that nobody can hide a new version
+# for longer. This renews it. It only knows the timestamp key, which cannot offer any version.
+# Without it, run "python tools/sign_release.py renew" and upload timestamp.json by hand.
+on:
+  schedule:
+    - cron: "17 5 1,15 * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    if: vars.RENEW_ON_GITHUB == 'true'
+    environment: release-timestamp
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/environment
+      - name: Get the present list of versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download update-metadata --dir releases/update-metadata
+      - name: Renew
+        env:
+          HERMIT_SIGNING_KEY: ${{ secrets.HERMIT_TIMESTAMP_KEY }}
+          HERMIT_SIGNING_PASSPHRASE: ${{ secrets.HERMIT_TIMESTAMP_PASSPHRASE }}
+        run: .venv\Scripts\python.exe tools\sign_release.py renew
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload update-metadata releases\update-metadata\timestamp.json --clobber

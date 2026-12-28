@@ -1,0 +1,140 @@
+name: Release
+
+# A tag such as v0.3.1-alpha.1 builds a release and, if signing is set up on GitHub, prepares a
+# signed draft. Nothing becomes public by itself: somebody has to look at the draft, and then start
+# this workflow by hand with the tag. See docs/RELEASE_PROCESS.md.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Publish the reviewed draft of this tag, for example v0.3.1-alpha.1"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # --- After a tag ------------------------------------------------------------------------------
+  check:
+    if: github.event_name == 'push'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/environment
+      - name: The tag belongs to this version, and to the main branch
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          .venv\Scripts\python.exe tools\release.py tag $env:TAG
+          git merge-base --is-ancestor HEAD origin/main  # Fails if the commit is not in main.
+
+  tests:
+    needs: check
+    uses: ./.github/workflows/tests.yml
+
+  build:
+    needs: [check, tests]
+    uses: ./.github/workflows/build-windows.yml
+
+  # The only job that sees the release key, and only if the owner has decided to keep it on GitHub.
+  # Otherwise the release is signed on the computer of the developer.
+  sign:
+    needs: build
+    if: vars.SIGN_ON_GITHUB == 'true'
+    environment: release-signing
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/environment
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-release
+          path: releases
+      - name: Get the present list of versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download update-metadata --dir releases/update-metadata
+      - name: Sign
+        env:
+          HERMIT_SIGNING_KEY: ${{ secrets.HERMIT_RELEASE_KEY }}
+          HERMIT_SIGNING_PASSPHRASE: ${{ secrets.HERMIT_RELEASE_PASSPHRASE }}
+          TAG: ${{ github.ref_name }}
+        run: .venv\Scripts\python.exe tools\sign_release.py sign "releases\$env:TAG"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-release
+          path: releases/
+          if-no-files-found: error
+          retention-days: 30
+
+  draft:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-release
+          path: releases
+      - name: Prepare the draft
+        run: |
+          kind=""; case "$TAG" in *-*) kind="--prerelease --latest=false";; esac
+          gh release create "$TAG" --draft --verify-tag $kind --title "Hermit $TAG" \
+            --notes-file "releases/$TAG/RELEASE_NOTES.md" \
+            "releases/$TAG"/* releases/update-metadata/*
+          echo "The draft of $TAG is ready. Review it, then start this workflow with the tag." \
+            >> "$GITHUB_STEP_SUMMARY"
+
+  # --- After a review, started by hand ----------------------------------------------------------
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    environment: release-publishing
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag }}
+      - uses: ./.github/actions/environment
+      - name: Verify the draft like an existing Hermit
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          .venv\Scripts\python.exe tools\release.py tag $env:TAG
+          gh release download $env:TAG --dir "releases\$env:TAG" --pattern "Hermit-*.zip" --pattern "SHA256SUMS*" --pattern "RELEASE_*"
+          gh release download $env:TAG --dir releases\update-metadata --pattern "*.json"
+          gh release download update-metadata --dir releases\present-metadata
+          .venv\Scripts\python.exe tools\sign_release.py check "releases\$env:TAG" --after releases\present-metadata
+      # In this order, existing copies never learn about files that are not there yet.
+      - name: Publish the version, and then tell existing copies about it
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          gh release edit $env:TAG --draft=false
+          $files = Get-ChildItem releases\update-metadata -Filter *.json | Where-Object Name -ne "timestamp.json"
+          gh release upload update-metadata $files.FullName --clobber
+          gh release upload update-metadata releases\update-metadata\timestamp.json --clobber
