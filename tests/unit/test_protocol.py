@@ -16,6 +16,7 @@ from hermit.core.protocol import (
     GroupLeave,
     GroupMessage,
     GroupReadReceipt,
+    GroupReference,
     GroupSnapshot,
     GroupStateRequest,
     Member,
@@ -23,6 +24,7 @@ from hermit.core.protocol import (
     ReadReceipt,
 )
 from hermit.utils import validation
+from hermit.utils.quotes import MAX_QUOTE_CHARS
 
 ID = "ab" * 32
 RECEIPT = {"v": 1, "t": "read_receipt", "ids": [b"\xab" * 32]}
@@ -43,6 +45,8 @@ MEMBERS = (Member("11" * 16, "Alice", 1), Member("22" * 16, "Bob 👋", 4))
         GroupDismissal(GROUP, 5, SHORT),
         GroupClosed(GROUP, 6),
         GroupMessage(GROUP, SHORT, 4),
+        GroupMessage(GROUP, SHORT, 4, GroupReference("0c" * 16, "11" * 16)),
+        GroupMessage(GROUP, SHORT, 4, GroupReference("0c" * 16, "11" * 16, "Привет 🌲")),
         GroupLeave(GROUP, 4),
         GroupStateRequest(GROUP, 0),
         GroupReadReceipt(GROUP, (SHORT, "0c" * 16)),
@@ -138,6 +142,37 @@ def test_malformed_group_events_are_rejected(raw):
     protocol.parse(MESSAGE), protocol.parse(INVITE), protocol.parse(UPDATE)
     with pytest.raises(ProtocolError):
         protocol.parse(raw)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        None,
+        "text",
+        {},
+        {"i": b"\x0c" * 16},
+        {"a": b"\x11" * 16},
+        {"i": b"\x0c" * 32, "a": b"\x11" * 16},
+        {"i": "0c" * 16, "a": b"\x11" * 16},
+        {"i": b"\x0c" * 16, "a": b"\x11" * 15},
+        [b"\x0c" * 16, b"\x11" * 16],
+    ],
+)
+def test_malformed_reference_does_not_hide_a_group_message(reference):
+    assert protocol.parse(MESSAGE | {"re": reference}) == protocol.parse(MESSAGE)
+
+
+@pytest.mark.parametrize(
+    ("quote", "expected"),
+    [(None, None), (b"bytes", None), ("", None), ("a\n\u202eb", "a b"), ("x" * 10**6, None)],
+)
+def test_quotations_are_reduced_to_one_harmless_line(quote, expected):
+    raw = MESSAGE | {"re": {"i": b"\x0c" * 16, "a": b"\x11" * 16, "q": quote}}
+    event = protocol.parse(raw)
+    if expected is None and quote and isinstance(quote, str):
+        assert len(event.reply_to.quote) == MAX_QUOTE_CHARS
+    else:
+        assert event.reply_to.quote == expected
 
 
 def test_names_are_reduced_to_harmless_text():

@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
+from hermit.utils.quotes import excerpt
 from hermit.utils.text import MAX_NAME_LENGTH, clean_single_line
 
 NAMESPACE = "hermit"
@@ -21,7 +22,9 @@ VERSION = 1
 #: Parts of the protocol that a program can support.
 RECEIPTS = "receipts"
 GROUPS = "groups"
-FEATURES = frozenset({RECEIPTS, GROUPS})
+#: The reply fields of LXMF, and references in group messages.
+REPLIES = "replies"
+FEATURES = frozenset({RECEIPTS, GROUPS, REPLIES})
 
 #: Length of the id that LXMF gives to a message.
 LXMF_ID_BYTES = 32
@@ -32,6 +35,8 @@ MAX_RECEIPT_IDS = 64
 #: Larger lists of members are not read at all.
 MAX_MEMBERS = 128
 MAX_REVISION = 2**31
+#: Longer quotations are not read completely. They are shortened anyway before they are stored.
+MAX_QUOTE_CHARS_READ = 4096
 
 type Wire = dict[str, object]
 
@@ -118,12 +123,23 @@ class GroupClosed:
 
 
 @dataclass(frozen=True, slots=True)
+class GroupReference:
+    """The group message that another one answers. Only its author and the id together name it."""
+
+    message_id: str
+    author_address: str
+    #: The beginning of the original. Nobody but the author of the reply vouches for it.
+    quote: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class GroupMessage:
     """The text is the normal content of the LXMF message."""
 
     group_id: str
     message_id: str
     revision: int
+    reply_to: GroupReference | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,9 +203,11 @@ def encode(event: Event) -> Wire:
             values = {"g": _hex(group), "r": revision, "i": _hex(invitation)}
         case GroupClosed(group, revision):
             kind, values = "group_closed", {"g": _hex(group), "r": revision}
-        case GroupMessage(group, message, revision):
+        case GroupMessage(group, message, revision, reply_to):
             kind = "group_message"
             values = {"g": _hex(group), "i": _hex(message), "r": revision}
+            if reply_to is not None:
+                values["re"] = _encode_reference(reply_to)
         case GroupLeave(group, revision):
             kind, values = "group_leave", {"g": _hex(group), "r": revision}
         case GroupStateRequest(group, revision):
@@ -199,6 +217,13 @@ def encode(event: Event) -> Wire:
         case _:
             raise TypeError(type(event).__name__)
     return {"v": VERSION, "t": kind, **values}
+
+
+def _encode_reference(reference: GroupReference) -> Wire:
+    wire: Wire = {"i": _hex(reference.message_id), "a": _hex(reference.author_address)}
+    if reference.quote:
+        wire["q"] = reference.quote
+    return wire
 
 
 def _hex(value: str) -> bytes:
@@ -229,7 +254,8 @@ def parse(raw: object) -> Event:
         case "group_closed":
             return GroupClosed(_group(raw), _revision(raw.get("r")))
         case "group_message":
-            return GroupMessage(_group(raw), _random_id(raw), _revision(raw.get("r")))
+            revision = _revision(raw.get("r"))
+            return GroupMessage(_group(raw), _random_id(raw), revision, _reference(raw.get("re")))
         case "group_leave":
             return GroupLeave(_group(raw), _revision(raw.get("r")))
         case "group_state_request":
@@ -259,6 +285,24 @@ def _snapshot(raw: Mapping, change: Change) -> GroupSnapshot:
     if len({member.address for member in members}) != len(members):
         raise ProtocolError("repeated member")
     return GroupSnapshot(change, _group(raw), revision, _name(raw.get("name")), tuple(members))
+
+
+def _reference(value: object) -> GroupReference | None:
+    """An unusable reference is left out. The message itself is still worth reading."""
+    if not isinstance(value, Mapping):
+        return None
+    try:
+        author = _id(value.get("a"), ADDRESS_BYTES)
+        return GroupReference(_random_id(value), author, read_quote(value.get("q")))
+    except ProtocolError:
+        return None
+
+
+def read_quote(value: object) -> str | None:
+    """A quotation in one short line, or ``None`` if there is nothing to show."""
+    if not isinstance(value, str):
+        return None
+    return excerpt(value[:MAX_QUOTE_CHARS_READ]) or None
 
 
 def _group(raw: Mapping) -> str:
