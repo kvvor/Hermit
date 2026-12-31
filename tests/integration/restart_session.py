@@ -20,8 +20,8 @@ from hermit.core.errors import ProfileInUseError
 
 
 def report_qt_message(_kind, _context, text: str) -> None:
-    """The platform without a screen says what it cannot do, on some systems in the output of the
-    program. Anything else is unexpected, and lets the test fail."""
+    """The platform without a screen says what it cannot do. Anything else is unexpected in the
+    output of the program, and lets the test fail."""
     if not text.startswith("This plugin does not support"):
         print(text, file=sys.stderr)
 
@@ -44,7 +44,8 @@ def switch_network(profile_id: str) -> None:
 def main() -> int:
     data_dir, profile_id = sys.argv[1:]
     protection.install()
-    qInstallMessageHandler(report_qt_message)
+    if sys.platform != "win32":  # Windows gets the messages of Qt in another way.
+        qInstallMessageHandler(report_qt_message)
 
     def start_again(arguments) -> None:
         lock = ProfileLock(AppPaths.resolve(data_dir).lock_file)
