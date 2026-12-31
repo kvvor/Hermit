@@ -692,7 +692,7 @@ def test_lists_and_menus_use_the_font_of_the_application(window, qtbot):
 
 
 def test_dialogs_open_quickly_during_the_proof_of_work(window, app, qtbot):
-    """The time depends on the computer, so it is compared with that of an undisturbed one."""
+    """The time depends on the computer, so it is compared with other times on the same one."""
     stop = threading.Event()
 
     def calculate():
@@ -724,11 +724,14 @@ def test_dialogs_open_quickly_during_the_proof_of_work(window, app, qtbot):
         assert time.perf_counter() - start > 0.2
 
         sys.setswitchinterval(interval)
+        unprepared = seconds_to_open()
         keep_interface_responsive()
         durations = [seconds_to_open() for _ in range(5)]
     finally:
         stop.set()
         thread.join()
         sys.setswitchinterval(interval)
-    # With Python's own setting, it takes 20 to 40 times as long as on an undisturbed computer.
-    assert statistics.median(durations) < min(1.5, 8 * undisturbed)
+    # With Python's own setting, it takes 20 to 60 times as long as on an undisturbed computer. If
+    # other programs keep the processors busy, the calculation hardly gets in the way, and there is
+    # nothing to improve. Then it must not take much longer than without the calculation.
+    assert statistics.median(durations) < min(1.5, max(unprepared / 3, 8 * undisturbed))
