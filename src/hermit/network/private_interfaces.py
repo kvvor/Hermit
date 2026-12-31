@@ -226,6 +226,11 @@ def check_listen_address(host: str, port: int) -> None:
         with socket.socket(family, socket.SOCK_STREAM) as probe:
             if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                # Other systems reserve a port for about a minute after its connections were closed,
+                # and a host could not start again. With this option they only refuse it if another
+                # program listens on it, exactly like the listener of RNS.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind((host, port))
     except OSError as exc:
         log.warning("Hosting is not possible: %s", exc.strerror)

@@ -127,6 +127,18 @@ def test_used_port_and_unknown_address_are_explained():
         private_interfaces.check_listen_address("203.0.113.7", port)
 
 
+def test_host_can_use_its_port_again_directly_after_a_restart():
+    with socket.create_server(("127.0.0.1", 0)) as server:  # With the same options as in RNS.
+        port = server.getsockname()[1]
+        with pytest.raises(NetworkError, match="already used"):
+            private_interfaces.check_listen_address("127.0.0.1", port)
+        with socket.create_connection(("127.0.0.1", port)) as member:
+            connection, _ = server.accept()
+            connection.close()  # The host closes first, so the system remembers the connection.
+            assert member.recv(1) == b""
+    private_interfaces.check_listen_address("127.0.0.1", port)
+
+
 # --- Membership check -----------------------------------------------------------------------------
 
 
