@@ -23,6 +23,10 @@ The network tests need four addresses with a proof of work. They are computed on
 run, which takes a few minutes, and kept in `.pytest_cache`. No test contacts a public node. After every
 scenario the logs of all nodes are searched for network passwords, invitations, onion addresses and message texts.
 
+Hermit is made for Windows, but the tests also run on Linux, to find out what depends on the system by accident. There is no
+DPAPI, so `tests/protection.py` replaces it, with a key that all processes of one test run share. A program that a
+test starts has to call `protection.install()` to read private networks. Hermit itself contains no such replacement.
+
 The Tor tests only connect Hermit to itself, with two exceptions: one test asks for a connection to
 `www.torproject.org:443` through Tor and closes it again, to check name lookup and exits, and asks GitHub for the releases of
 Hermit like the update service does. The public list of Tor relays is kept in `.pytest_cache`, because every new profile would download
@@ -204,7 +208,8 @@ Tor 0.4.9.18, on **one** computer. "Local GitHub" means the HTTPS server of the 
 
 | Test | Result |
 |---|---|
-| Unit tests (1054) and interface tests (317) | PASSED |
+| Unit tests (1054) and interface tests (317), on Windows | PASSED |
+| The same and the network tests, on GitHub and on Linux | See "Corrections after the first run on GitHub" |
 | Network tests with real RNS and LXMF over loopback TCP (38) | PASSED |
 | – direct replies in both directions, a reply to a reply, a deleted original, restart of both | PASSED |
 | – replies in a group of three, a new member, restart of all | PASSED |
@@ -225,7 +230,7 @@ Tor 0.4.9.18, on **one** computer. "Local GitHub" means the HTTPS server of the 
 | Download code with the real GitHub, directly: redirect to the storage server, continuation in the middle of a file | PASSED, with a small file of a public project |
 | Release archive: contents, checksums, no private files | PASSED |
 | **An update from the real GitHub, with a real signature of the owner** | NOT RUN. The keys do not exist yet, the repository is private, and no version was published |
-| The new workflows on GitHub, and Linux | NOT RUN. The branch was not pushed. The rules that the workflows must follow are checked by a test |
+| The new workflows for the build, the signature and the release on GitHub | NOT RUN. The rules that they must follow are checked by a test |
 | Power failure during an update | NOT RUN. Interrupted updates were simulated at every step |
 | Two computers, one of them with version 0.3.0 | NOT RUN, only one computer was available. The text for older versions was tested automatically |
 | Read receipts of the packaged program on a visible screen | NOT RUN with this version. The network tests check receipts |

@@ -19,6 +19,9 @@ from pathlib import Path
 
 import RNS
 
+sys.path.insert(0, str(Path(__file__).parents[1]))
+
+import protection
 from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
 from hermit.core.errors import HermitError, UpdateError
@@ -131,6 +134,7 @@ def main() -> int:
     parser.add_argument("--saved", action="store_true", help="use the saved network settings")
     arguments = parser.parse_args()
 
+    protection.install()
     app = HermitApplication(AppPaths.resolve(arguments.data_dir), log_to_file=True, debug=True)
     Inspection.app = app
     app.open()

@@ -6,13 +6,24 @@ command for it is printed, together with whether the profile was unlocked before
 
 import json
 import sys
+from pathlib import Path
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QTimer, qInstallMessageHandler
 from PySide6.QtWidgets import QApplication
 
+sys.path.insert(0, str(Path(__file__).parents[1]))
+
+import protection
 from hermit import main as program
 from hermit.config.paths import AppPaths, ProfileLock
 from hermit.core.errors import ProfileInUseError
+
+
+def report_qt_message(_kind, _context, text: str) -> None:
+    """The platform without a screen says what it cannot do, on some systems in the output of the
+    program. Anything else is unexpected, and lets the test fail."""
+    if not text.startswith("This plugin does not support"):
+        print(text, file=sys.stderr)
 
 
 def switch_network(profile_id: str) -> None:
@@ -32,6 +43,8 @@ def switch_network(profile_id: str) -> None:
 
 def main() -> int:
     data_dir, profile_id = sys.argv[1:]
+    protection.install()
+    qInstallMessageHandler(report_qt_message)
 
     def start_again(arguments) -> None:
         lock = ProfileLock(AppPaths.resolve(data_dir).lock_file)
