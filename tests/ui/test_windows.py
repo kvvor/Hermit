@@ -1,5 +1,4 @@
 import hashlib
-import os
 import statistics
 import sys
 import threading
@@ -693,16 +692,16 @@ def test_lists_and_menus_use_the_font_of_the_application(window, qtbot):
 
 
 def test_dialogs_open_quickly_during_the_proof_of_work(window, app, qtbot):
-    """The time depends on the computer, so it is compared with that of Python's own setting."""
+    """The time depends on the computer, so it is compared with that of an undisturbed one."""
     stop = threading.Event()
 
-    def calculate():  # The same kind of work as in RNS: many short hashes.
+    def calculate():
+        # Many short hashes, as in RNS. On Windows, RNS calculates them inside of this process, and
+        # other threads only get the interpreter if they insist. No os.urandom() in here: on Linux
+        # it lets them in by itself, and then nobody ever has to wait.
+        data = bytes(200)
         while not stop.is_set():
-            hashlib.sha256(os.urandom(200)).digest()
-
-    interval = sys.getswitchinterval()
-    thread = threading.Thread(target=calculate)
-    thread.start()
+            data = hashlib.sha256(data).digest()
 
     def seconds_to_open() -> float:
         start = time.perf_counter()
@@ -712,12 +711,24 @@ def test_dialogs_open_quickly_during_the_proof_of_work(window, app, qtbot):
         window.settings_dialog.close()
         return duration
 
+    seconds_to_open()  # The first time takes longer, whatever else is going on.
+    undisturbed = statistics.median([seconds_to_open() for _ in range(5)])
+    interval = sys.getswitchinterval()
+    thread = threading.Thread(target=calculate)
+    thread.start()
     try:
-        unprepared = seconds_to_open()
+        # The calculation must not step aside by itself, or this test would prove nothing.
+        sys.setswitchinterval(0.3)
+        start = time.perf_counter()
+        time.sleep(0.05)
+        assert time.perf_counter() - start > 0.2
+
+        sys.setswitchinterval(interval)
         keep_interface_responsive()
         durations = [seconds_to_open() for _ in range(5)]
     finally:
         stop.set()
         thread.join()
         sys.setswitchinterval(interval)
-    assert statistics.median(durations) < min(1.5, unprepared / 3)
+    # With Python's own setting, it takes 20 to 40 times as long as on an undisturbed computer.
+    assert statistics.median(durations) < min(1.5, 8 * undisturbed)
