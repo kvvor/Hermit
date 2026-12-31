@@ -11,7 +11,7 @@ import platformdirs
 from hermit import APP_NAME
 from hermit.core.errors import ProfileInUseError, StorageError
 from hermit.models.network_profile import PUBLIC_PROFILE_ID
-from hermit.utils.file_lock import lock
+from hermit.utils.file_lock import lock, unlock
 
 _PROFILE_ID = re.compile(r"[0-9a-f]{32}")
 
@@ -132,5 +132,6 @@ class ProfileLock:
 
     def release(self) -> None:
         if self._file is not None:
+            unlock(self._file)
             self._file.close()
             self._file = None

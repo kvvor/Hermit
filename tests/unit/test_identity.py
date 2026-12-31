@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 
 import pytest
@@ -139,3 +140,23 @@ def test_profile_cannot_be_opened_twice(paths):
     lock = ProfileLock(paths.lock_file)
     lock.acquire()
     lock.release()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows passes no open files on")
+def test_lock_ends_although_another_process_still_has_the_open_file(tmp_path):
+    """On Linux, RNS calculates in copies of the process. A new start must not wait for them."""
+    lock = ProfileLock(tmp_path / "lock")
+    lock.acquire()
+    process = subprocess.Popen(
+        [sys.executable, "-c", "input()"], stdin=subprocess.PIPE, pass_fds=[lock._file.fileno()]
+    )
+    try:
+        with pytest.raises(ProfileInUseError):
+            ProfileLock(tmp_path / "lock").acquire()
+        lock.release()
+        assert process.poll() is None
+        other = ProfileLock(tmp_path / "lock")
+        other.acquire()
+        other.release()
+    finally:
+        process.communicate(b"\n")
