@@ -257,6 +257,31 @@ Findings of these tests:
   all of them, probably because the provider shares it between customers. Hermit then relies on the signed list, which has no
   such limit. Exits of Tor will often have the same problem.
 
+### Corrections after the first run on GitHub
+
+On 2026-12-31, GitHub tested commit `8211d60` (run 53012696383). Windows passed: 1370 unit and interface tests, and 38 network
+tests. Ubuntu failed in one interface test, and therefore never started the network tests. The same happened in all earlier runs.
+All of it was repeated on this computer in a Linux container with Python 3.12.16, partly with two processors like on GitHub.
+
+| Found by | Cause | Who was affected |
+|---|---|---|
+| `test_dialogs_open_quickly_during_the_proof_of_work`, on Ubuntu | The test. Its calculation let other threads run on Linux, so there was no difference to measure | Nobody |
+| `test_history_is_loaded_in_pages`, on Ubuntu in all runs before 0.3.1 | Hermit. The list was drawn before it was scrolled to its place | Users on every system: another part of the conversation flashed up for a moment |
+| Network tests, on Linux | The tests. The replacement for DPAPI was missing in the programs that they start | Nobody |
+| Network tests, on Linux | Hermit. The check of the port refused one that had just been closed | Only Linux: a host could not start its network again for about a minute |
+| `test_switching_the_network_closes_the_profile_before_the_new_start`, on Linux | Hermit. Copies of the process, made by RNS, kept the lock of the profile | Only Linux: the restart after a change of the network could fail |
+
+For every correction there is a test that fails without it.
+
+| Test after the corrections | Result |
+|---|---|
+| Windows: unit and interface tests (1379), network tests (38) | PASSED. One more test is only for other systems |
+| Windows: Tor tests with real processes and real Tor (6) | PASSED. In a run before, at the same time as the network tests, the group of three failed once. The reason was not recorded |
+| Linux container: `pytest -m "not network"`, one after the other on two processors, twice | PASSED (1374). 6 tests need Windows or the files of Tor |
+| Linux container: `pytest -m network`, three times | PASSED (37). The test of a local network needs an adapter with IPv6. It has passed separately with one |
+| The corrected version on GitHub | NOT RUN. It was not pushed |
+| `Hermit.exe` with the corrections | NOT RUN. No new build was made |
+
 ## Results for 0.3.0-alpha.1
 
 Tested on 2026-12-26 with Windows 11 (build 26300), Python 3.12.10, RNS 1.6.2, LXMF 1.3.2, PySide6 6.12.1 and Tor
