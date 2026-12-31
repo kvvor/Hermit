@@ -7,7 +7,7 @@ import time
 from itertools import pairwise
 
 import pytest
-from PySide6.QtCore import QItemSelectionModel, Qt
+from PySide6.QtCore import QEvent, QItemSelectionModel, QObject, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QDialog, QListWidget, QMenu, QWidget
 
@@ -375,12 +375,97 @@ def test_history_is_loaded_in_pages(window, app, qtbot):
         same = chat.history.bubble(message_id)
         return abs(same.mapTo(chat.history, same.rect().topLeft()).y() - before)
 
-    # Only the "earlier" button above has moved, as soon as the new messages have their places.
-    qtbot.waitUntil(lambda: moved() <= 40)
+    # Only the "earlier" button above has moved. There is no moment in which it is different.
+    assert moved() <= 40
     qtbot.wait(120)
     assert moved() <= 40
     chat.history.earlier_requested.emit()
     assert texts(chat)[0] == "text 0" and len(texts(chat)) == 120
+
+
+class Frames(QObject):
+    """Remembers where a message was each time the history was drawn."""
+
+    def __init__(self, history, message_id: int) -> None:
+        super().__init__(history)
+        self._history, self._message_id = history, message_id
+        self.tops: list[int] = []
+        history.viewport().installEventFilter(self)
+
+    def top(self) -> int:
+        bubble = self._history.bubble(self._message_id)
+        return bubble.mapTo(self._history.viewport(), bubble.rect().topLeft()).y()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.Paint and self._history.bubble(self._message_id):
+            self.tops.append(self.top())
+        return False
+
+
+@pytest.fixture
+def old_part(window, app, qtbot):
+    """A page from the middle of a long conversation, and the id of the message in its centre."""
+    app.contacts.add("Alice", ALICE)
+    for number in range(200):
+        app.messaging.handle_incoming(incoming(ALICE, f"text {number}", message_id=str(number)))
+    chat = open_chat(window, app, qtbot)
+    bar = chat.history.verticalScrollBar()
+    qtbot.waitUntil(lambda: bar.maximum() > 0 and bar.value() == bar.maximum())
+    everything = app.messaging.history(ALICE, 200)
+    return chat, next(message.id for message in everything if message.content == "text 90")
+
+
+def test_opened_conversation_is_drawn_at_its_end(window, app, qtbot):
+    app.contacts.add("Alice", ALICE)
+    for number in range(60):
+        app.messaging.handle_incoming(incoming(ALICE, f"text {number}", message_id=str(number)))
+    history = window.workspace.chat.history
+    frames = Frames(history, app.messaging.history(ALICE, 1)[0].id)
+    open_chat(window, app, qtbot)
+    qtbot.waitUntil(lambda: bool(frames.tops))
+    qtbot.wait(120)
+    assert history.at_end and set(frames.tops) == {frames.top()}
+
+
+def test_way_to_an_old_message_is_not_drawn(old_part, qtbot):
+    chat, message_id = old_part
+    frames = Frames(chat.history, message_id)
+    assert chat.history.bubble(message_id) is None
+    chat._go_to(message_id)
+    qtbot.waitUntil(lambda: bool(frames.tops))
+    qtbot.wait(120)
+    assert set(frames.tops) == {frames.top()}
+    assert chat.history.shows(message_id)
+
+
+@pytest.mark.parametrize("change", ["earlier", "later", "removed", "new"])
+def test_history_never_jumps_while_somebody_reads(old_part, app, qtbot, change):
+    """The list was drawn between two steps of its layout, and showed other messages for a moment.
+
+    A slow computer shows such a picture for longer, so this looks at every single one of them.
+    """
+    chat, message_id = old_part
+    chat._go_to(message_id)
+    qtbot.wait(120)
+    history = chat.history
+    frames = Frames(history, message_id)
+    before, count = frames.top(), len(history.messages)
+    if change == "earlier":
+        history.earlier_requested.emit()
+        assert len(history.messages) == count + 50
+    elif change == "later":
+        history.later_requested.emit()
+        assert len(history.messages) == count + 50
+    elif change == "removed":
+        history.remove(history.messages[1].id)
+        assert len(history.messages) == count - 1
+    else:
+        app.messaging.handle_incoming(incoming(ALICE, "new", message_id="new"))
+        qtbot.waitUntil(history.jump_button.isVisible)
+    assert frames.top() == before
+    qtbot.waitUntil(lambda: bool(frames.tops))
+    qtbot.wait(120)
+    assert set(frames.tops) == {before}
 
 
 def test_new_message_does_not_move_a_user_who_reads_old_ones(window, app, qtbot):

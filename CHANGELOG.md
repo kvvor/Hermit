@@ -34,6 +34,7 @@
   answer that the other program supports neither replies nor read receipts, and believed it for twelve hours
 - Screen readers could not find the button that leads to new messages
 - On a busy computer, opening a conversation could send read receipts for messages that had not been visible
+- While earlier messages were loaded or a message was deleted, another part of the conversation could flash up for a moment
 
 ### Known limitations
 

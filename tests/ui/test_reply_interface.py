@@ -404,12 +404,13 @@ def test_later_messages_are_loaded_in_pages(long_chat, qtbot):
     )
     before = middle_of(history, original)
     last = int(history.messages[-1].content.removeprefix("text "))
+    height = history.widget().height()
     history.later_requested.emit()
     assert history.messages[-1].content == f"text {last + 50}"
-    height = history.widget().height()
-    qtbot.waitUntil(lambda: history.widget().height() > height)
-    qtbot.wait(50)
+    assert history.widget().height() > height
     assert middle_of(history, original) == before  # Nothing has moved.
+    qtbot.wait(50)
+    assert middle_of(history, original) == before
     while history.has_later:
         history.later_requested.emit()
     assert [m.content for m in history.messages][1:] == [f"text {n}" for n in range(300)]

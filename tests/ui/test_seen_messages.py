@@ -109,10 +109,20 @@ def test_messages_without_a_position_are_not_seen(window, app, qtbot, seen):
     them were at the upper edge, and counted as visible."""
     ids = [receive(app, f"line {number}\n" * 4, f"m{number}") for number in range(30)]
     window.workspace.open_conversation(ALICE)
-    window.workspace.chat.history._settle.timeout.emit()
+    history = window.workspace.chat.history
+    history._layout.invalidate()  # Something has changed, and the new positions are not known.
+    history._settle.timeout.emit()
     assert seen == []
     qtbot.waitUntil(lambda: bool(seen))
     assert ids[-1] in seen and ids[0] not in seen
+
+
+def test_messages_have_their_positions_as_soon_as_a_conversation_is_open(window, app, seen):
+    ids = [receive(app, f"line {number}\n" * 4, f"m{number}") for number in range(30)]
+    window.workspace.open_conversation(ALICE)
+    window.workspace.chat.history._settle.timeout.emit()  # However short the time was.
+    assert ids[-1] in seen and ids[0] not in seen
+    assert len(seen) < 15
 
 
 def test_message_that_only_passes_by_is_not_seen(window, app, qtbot, seen):

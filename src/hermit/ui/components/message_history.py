@@ -3,7 +3,17 @@
 import math
 from collections.abc import Mapping, Sequence
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEasingCurve,
+    QEvent,
+    QPoint,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtCore import QVariantAnimation as Animation
 from PySide6.QtGui import (
     QContextMenuEvent,
@@ -509,6 +519,7 @@ class MessageHistory(QScrollArea):
         self._later.setVisible(has_later)
         for message in messages:
             self._insert(message)
+        self._arrange()
         if not has_later:
             self._has_new = False
         self._update_floating_buttons()
@@ -517,6 +528,7 @@ class MessageHistory(QScrollArea):
         """Add a new message. If later ones are missing, it is only announced."""
         if not self._has_later:
             self._insert(message)
+            self._arrange()
         if message.is_outgoing and not self._has_later:
             self.scroll_to_end()
         elif not self._follow:
@@ -611,6 +623,7 @@ class MessageHistory(QScrollArea):
         self._later.setVisible(has_later)
         for message in messages:
             self._insert(message)
+        self._arrange()
         self._update_floating_buttons()
 
     def _insert(self, message: Message) -> None:
@@ -639,6 +652,18 @@ class MessageHistory(QScrollArea):
 
     def _add(self, widget: QWidget, side: Qt.AlignmentFlag) -> None:
         self._layout.insertWidget(self._layout.count() - 1, widget, 0, side)
+        widget.show()  # Qt would only do it later, and there is no place for a hidden widget.
+
+    def _arrange(self) -> None:
+        """Give everything its position before the window can be drawn again.
+
+        Qt alone does it in several steps. The window was drawn between them, with older messages
+        already above the ones that the user reads, but not yet scrolled to where these are now.
+        """
+        self._layout.activate()
+        # The scroll area adapts the size of the content and the range of the scroll bar.
+        QCoreApplication.sendEvent(self, QEvent(QEvent.Type.LayoutRequest))
+        self._place()
 
     def _show_quote(self, bubble: MessageBubble) -> None:
         reply = bubble.message.reply
