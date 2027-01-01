@@ -305,8 +305,9 @@ For every correction there is a test that fails without it.
 
 ### Release candidate of 2027-01-01
 
-Built from commit `b6dc020` with `tools\build_windows.ps1 -Release`. The commits after `e186096` exist only on this computer, and were
-not tested on GitHub. "Packaged" means `Hermit.exe` and `HermitUpdater.exe` from `dist\Hermit`, which are byte by byte the files
+Built from commit `b6dc020` with `tools\build_windows.ps1 -Release`. The automated tests also passed on GitHub with the next commit,
+`aaaeba3`, which only changes documents, in [run 53119646035](https://github.com/kvvor/Hermit/actions/runs/53119646035): Windows 1387
+passed, 2 skipped, and network tests 39 of 39. Ubuntu 1383 passed, 6 skipped, and network tests 38 of 39, one skipped. "Packaged" means `Hermit.exe` and `HermitUpdater.exe` from `dist\Hermit`, which are byte by byte the files
 of the archive.
 
 | Test | Result |
@@ -353,7 +354,8 @@ What these tests do not show:
 | Not tested | |
 |---|---|
 | **An update from the real GitHub with a real signature** | NOT RUN. It needs two signed versions, and there is none. Until an existing copy has installed the next version, nobody has shown that production updates work |
-| The workflows *Build for Windows*, *Release* and *Renew the list of versions* | NOT RUN on GitHub. They have never been started |
+| The workflow *Build for Windows* | FAILED in its first run, and was corrected. See the next section |
+| The workflows *Release* and *Renew the list of versions* | NOT RUN on GitHub. They have never been started |
 | A start of Tor that always works | In one of five runs of `packaged_tor_test.ps1`, Tor did not build its first circuit for six minutes, while another Tor on the same computer was connected after seven seconds. Hermit showed "blocked", and nothing was sent. The reason is not known. Two other runs failed because of the last correction above, and because other tests with Tor ran at the same time. The two after that passed |
 | Two computers, a real firewall, routers | NOT RUN. Everything ran on one computer |
 | Power failure during an update | NOT RUN. Interrupted updates are simulated at every step |
@@ -361,6 +363,36 @@ What these tests do not show:
 | Sideband, MeshChatX and other LXMF programs | NOT RUN |
 | Leak test with a packet capture | NOT RUN. The tables of Windows were read about 100 times per second |
 | Screen reader, used by a person | NOT RUN |
+
+### Correction after the first build on GitHub
+
+The first run of *Build for Windows*, [run 53122403486](https://github.com/kvvor/Hermit/actions/runs/53122403486) with commit `aaaeba3`,
+was stopped by the release check: `_rust.pyd` of `cryptography` "contains a path or the name of the developer".
+
+- **What was found.** `C:\Users\runneradmin`, 170 times, always as the beginning of `C:\Users\runneradmin\.cargo\registry\src\`.
+- **Why only there.** The check looks for the home folder of the account that makes the build. On GitHub, this is the same folder
+  for everybody, and the developers of `cryptography` compile their package there too. On another computer, nobody looked for it.
+- **No leak.** The file is byte by byte the one of the wheel on PyPI, whose SHA-256 is in `requirements-lock.txt`. It contains nothing
+  about the developer of Hermit, and nothing of the computer that has built Hermit.
+- **Correction.** The manifest names this path for this file with its SHA-256. Nothing else is accepted, see
+  [BUILDING.md](BUILDING.md#paths-of-others). Every computer now looks for the folder of GitHub.
+- **Also found.** The check missed paths with doubled backslashes, as in JSON, and names with other letters than A to Z. It
+  finds both now. The second one showed the same folder of GitHub in `DELVEWHEEL` of `zxing-cpp`, also unchanged from PyPI.
+
+Built again from commit `5e6ab9d`. The source code of the program is the same as before.
+
+| Test | Result |
+|---|---|
+| The old build, checked with the account name of GitHub, before the correction | FAILED with the same message as on GitHub |
+| The same after the correction, with the name of GitHub and with the own one | PASSED |
+| The tests of the check with seven deliberate mistakes in it, for example without comparing the SHA-256 | Each mistake is found by at least two tests |
+| Unit tests (1085) and interface tests (324), on Windows | PASSED. One more test is only for other systems |
+| Network tests with real RNS and LXMF over loopback TCP (39) | PASSED. An earlier run at the same time as `packaged_test.ps1` failed in one test: the window did not react for 0.64 seconds instead of 0.5. Alone, all of them passed |
+| All steps of the workflow in a fresh clone, with the account name and a short `TEMP` path as on GitHub | PASSED, up to the start of the unpacked program. It is an imitation, and not GitHub |
+| `tools\build_windows.ps1 -Release` in the normal folder | PASSED |
+| `packaged_test.ps1` with the new build | PASSED, without the check of the read receipt |
+| `packaged_github_test.ps1 Direct` with the new build | PASSED |
+| *Build for Windows* on GitHub with the correction | NOT RUN. The commit was not pushed yet |
 
 ## Results for 0.3.0-alpha.1
 
