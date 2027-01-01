@@ -57,7 +57,7 @@ read receipt, and the QR code. The scripts then print these checks as `NOT RUN`.
 
 ## Updates
 
-No test needs a release on GitHub, and none creates one. A small HTTPS server on this computer answers like GitHub, with
+No test creates a release on GitHub, and only one needs the published list. A small HTTPS server on this computer answers like GitHub, with
 the same pages, redirects, ETags and partial downloads. Every test makes its own signing keys.
 
 | Test | What is real | What is replaced |
@@ -65,6 +65,7 @@ the same pages, redirects, ETags and partial downloads. Every test makes its own
 | `tests/unit/test_update_*.py`, `test_updater_program.py`, `test_signing_tools.py` | python-tuf, TLS, HTTP, files, and in some of them the processes of the helper | GitHub, and tiny archives instead of Hermit |
 | `tests/ui/test_update_interface.py` | The windows | The update service |
 | `tools/packaged_update_test.ps1` | `Hermit.exe`, `HermitUpdater.exe`, complete archives, a used profile with contacts, a private network and a reply | GitHub. The number of the version and the trusted key are only for this test |
+| `tools/packaged_github_test.ps1` | The `Hermit.exe` of the release, its trusted keys, GitHub and the signed list there, Tor | Nothing. But it does not install anything |
 
 ```powershell
 $env:PYTHONPATH = "tests;tools"
@@ -75,7 +76,20 @@ powershell -ExecutionPolicy Bypass -File tools\packaged_update_test.ps1 D:\Temp\
 The script interrupts a download, installs a version, offers a changed archive, and then a version that converts the database and
 does not start. It works in a new folder inside of the given one, and deletes nothing.
 
-This does not prove that updates from GitHub work. Only a real signed release that an existing copy has
+`packaged_github_test.ps1` lets the built program look for updates at the real GitHub, in new temporary profiles. It only reads
+what every copy of Hermit reads, and needs no key:
+
+```powershell
+foreach ($scenario in "Direct", "Automatic", "Tor", "WithoutTor", "Private", "Local") {
+    powershell -ExecutionPolicy Bypass -File tools\packaged_github_test.ps1 $scenario
+}
+```
+
+It compares the stored list with the published one, byte by byte, and reads the connection tables of Windows about 100 times per
+second. With Tor, `Hermit.exe` itself must never have a connection to another computer, also while its Tor program is ended
+again and again. The scenarios take half a minute to two minutes, and can run at the same time.
+
+Both scripts do not prove that updates from GitHub work. Only a real signed release that an existing copy has
 installed can show that. The last step of [RELEASE_PROCESS.md](RELEASE_PROCESS.md) is that test.
 
 ## Two users on one computer

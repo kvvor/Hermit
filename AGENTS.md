@@ -14,6 +14,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_windows.ps1
 powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1       # opens windows for two minutes
 powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1   # the same with the real Tor network
 powershell -ExecutionPolicy Bypass -File tools\packaged_update_test.ps1 DIRECTORY   # needs builds, see docs/TESTING.md
+powershell -ExecutionPolicy Bypass -File tools\packaged_github_test.ps1 SCENARIO     # asks the real GitHub, and only reads
 .venv\Scripts\python.exe tools\lock_requirements.py   # after an update of a package, asks PyPI
 ```
 

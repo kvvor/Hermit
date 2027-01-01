@@ -153,7 +153,8 @@ app.close()
 
     Open-Settings "me" "Updates"
     Press "me" "Check for updates" "Settings"
-    [void](Wait-Control "me" "Update available: Version 0.99.0-alpha.1" -In "Settings")
+    # Every connection to localhost takes two seconds: Windows first tries ::1, and nobody listens there.
+    [void](Wait-Control "me" "Update available: Version 0.99.0-alpha.1" -In "Settings" -Seconds 60)
     Press "me" "Show update" "Settings"
     $dialog = "Update available"
     [void](Wait-Control "me" "0.99.0-alpha.1" -In $dialog)
@@ -191,7 +192,8 @@ app.close()
     [void](Send-Server "change broken")
     Open-Settings "me" "Updates"
     Press "me" "Check for updates" "Settings"
-    [void](Wait-Control "me" "Update available: Version 0.99.0-alpha.2" -In "Settings")
+    # Every connection to localhost takes two seconds: Windows first tries ::1, and nobody listens there.
+    [void](Wait-Control "me" "Update available: Version 0.99.0-alpha.2" -In "Settings" -Seconds 60)
     Close-Settings "me"
     Press "me" "Update available. Version 0.99.0-alpha.2"
     Press "me" "Update now" $dialog
