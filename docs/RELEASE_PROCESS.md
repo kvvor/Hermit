@@ -18,9 +18,19 @@ Nothing becomes public without the two steps of the developer. The workflows nev
 
 ## Once before the first release
 
+All of it was done on 2026-12-31.
+
 1. Create the keys and publish the empty list, see [SIGNING.md](SIGNING.md).
 2. Make the repository public. GitHub does not answer anonymous requests for a private one.
 3. Commit `root.json`. Only versions built after that can update themselves.
+
+What is special about the first version with updates, `0.3.1-alpha.1`:
+
+- No published version can update to it, because 0.3.0 has no updates. Step 10 is therefore only possible with the version after
+  it. Until then, nobody has shown that an update from GitHub works.
+- The workflows *Build for Windows* and *Release* have never run on GitHub. Run the first one by hand before you push the tag, so that
+  a problem does not appear only after that: `gh workflow run build-windows.yml --ref main`. It publishes nothing.
+- The signature in `timestamp.json` ends on 2027-03-01. Signing a version renews it. Otherwise renew it before that day.
 
 ## Every release
 
@@ -34,18 +44,21 @@ Nothing becomes public without the two steps of the developer. The workflows nev
 6. Merge into `main`, then create and push the tag `v<version>`.
 7. The workflow *Release* checks the tag, runs the tests and builds the archive again.
    - With signing on GitHub: approve the environment `release-signing`. The workflow prepares a signed draft.
-   - Without it: `gh run download <run> --name unsigned-release --dir releases`, sign, and create the draft yourself:
+   - Without it: give `releases\v<version>` another name if step 5 has created it, because the archive of GitHub gets the same one. Then
+     `gh run download <run> --name unsigned-release --dir releases`, sign, and create the draft yourself:
 
      ```powershell
      $v = "v0.3.1-alpha.1"
+     gh release download update-metadata --dir releases\update-metadata --clobber
      .venv\Scripts\python.exe tools\sign_release.py sign releases\$v
      gh release create $v --draft --verify-tag --prerelease --latest=false --title "Hermit $v" --notes-file releases\$v\RELEASE_NOTES.md `
        (Get-ChildItem releases\$v, releases\update-metadata).FullName
      ```
 8. Look at the draft: name, notes, and all files.
 9. Start the workflow *Release* by hand with the tag. It verifies the draft like an existing Hermit, publishes it, and then
-   replaces the files of `update-metadata`, with `timestamp.json` as the last one.
-10. Start an older copy of Hermit and check for updates.
+   replaces the files of `update-metadata`, with `timestamp.json` as the last one. GitHub creates the environment
+   `release-publishing` at the first run. Add yourself as a *required reviewer* there if you want to confirm every publication.
+10. Start an older copy of Hermit, at least 0.3.1-alpha.1, and install the update. This is test K in [TESTING.md](TESTING.md).
 
 Files of a published version never change. A mistake always leads to a new number.
 

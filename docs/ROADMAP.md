@@ -4,8 +4,8 @@ Nothing here is promised, and none of it is part of the current version.
 
 ## Before a first public release
 
-- Signing keys of the owner, a public place for the releases, and the first update from GitHub that an existing copy has
-  installed (see [RELEASE_PROCESS.md](RELEASE_PROCESS.md))
+- The first signed version on GitHub, and the first update from there that an existing copy has installed. The keys and the public
+  repository exist (see [RELEASE_PROCESS.md](RELEASE_PROCESS.md))
 - Tests with two computers on a local network and over the Internet (see TESTING.md)
 - Interoperability tests with Sideband and MeshChatX
 - Decision about the licence

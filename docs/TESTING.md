@@ -187,7 +187,8 @@ The guide in Russian, `Hermit_0.3.0_Test_Guide_RU.txt`, describes these steps fo
 
 ### Test K: an update from GitHub
 
-Only possible with a published and signed release, see [RELEASE_PROCESS.md](RELEASE_PROCESS.md).
+Only possible with two published and signed versions, see [RELEASE_PROCESS.md](RELEASE_PROCESS.md). The first one that can update
+itself is 0.3.1-alpha.1, so the first possible test is the update from it to the next version.
 
 | Step | Expected |
 |---|---|

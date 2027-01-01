@@ -4,8 +4,10 @@ Existing copies of Hermit only accept versions that are signed with the keys des
 created by the owner of the project, on their own computer.** They are not part of the source code, and nobody
 else can create them later. How they protect an update is explained in [UPDATE_SECURITY.md](UPDATE_SECURITY.md).
 
-As long as `src/hermit/resources/update/root.json` does not exist, builds say "This build cannot update itself", and the report of a
-release says `Automatic updates      NOT SET UP`.
+**State:** the owner has created the keys on 2026-12-31. `src/hermit/resources/update/root.json` is in Git since commit `8211d60`, and
+the empty signed list is published as the release `update-metadata`. Do not create them again: all copies with the present
+`root.json` would be cut off. Builds from before that commit say "This build cannot update itself". The release tool refuses a build
+without exactly this `root.json`, and `sign_release.py` refuses to sign an archive that does not trust the keys.
 
 These keys have nothing to do with identities of Hermit, onion services, GitHub or Windows.
 
@@ -39,7 +41,8 @@ git add src/hermit/resources/update/root.json
 git commit -m "feat(security): trust the release keys of Hermit"
 ```
 
-Do not switch on *immutable releases* in the settings of the repository, because the files of `update-metadata` have to change.
+Both is done for this repository. Do not switch on *immutable releases* in its settings, because the files of
+`update-metadata` have to change.
 
 The repository has to be **public**. Hermit asks GitHub without an account, and a token inside of the program would be public
 as well. If the source code shall stay private, publish the releases in a separate public repository, and enter it as `repository` in
