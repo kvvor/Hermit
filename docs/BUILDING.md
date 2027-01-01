@@ -61,7 +61,9 @@ A file that no rule in the manifest allows stops the release, so nothing gets in
 - the Tor files must have the pinned SHA-256,
 - names of private files (identities, databases, logs, credentials, keys, cookies, Tor data) are refused,
 - independently of its name, no file may be a database, contain a private key, or contain the paths or the user
-  name of the developer.
+  name of the developer,
+- updates have to come from the repository of Hermit, and the trusted keys have to be exactly
+  `src\hermit\resources\update\root.json`. Without them, a version could never update itself.
 
 Rules name exact places. Files such as `sqlite3.dll` or licences are therefore not rejected because of their names.
 After an update of a library, new files may have to be added to the manifest. Look at them first.

@@ -36,7 +36,8 @@ def build(release, tmp_path, monkeypatch):
     rules = json.loads(release.RULES.read_text("utf-8"))
     names = [name.replace("{app}", APP) for name in rules["required"]]
     contents = {name: f"contents of {name}".encode() for name in names}
-    contents[f"{UPDATE}/source.json"] = (resources.UPDATE / "source.json").read_bytes()
+    for name in ("source.json", "root.json"):
+        contents[f"{UPDATE}/{name}"] = (resources.UPDATE / name).read_bytes()
     pinned = {
         name.removeprefix(f"{APP}/tor/"): {"sha256": hashlib.sha256(data).hexdigest()}
         for name, data in contents.items()
@@ -100,7 +101,7 @@ def test_notes_and_report(release, build, tmp_path):
     report = (folder / "RELEASE_REPORT.txt").read_text("utf-8")
     digest = hashlib.sha256((folder / ARCHIVE).read_bytes()).hexdigest()
     assert digest in report and "[ok]" in report
-    assert "NOT SET UP" in report  # This build has no trusted key, and the report says so.
+    assert "can verify updates" in report
     with pytest.raises(release.ReleaseError, match="does not say what is new"):
         release.notes_of("9.9.9", "## 9.9.90 — today\n")
 
@@ -207,6 +208,8 @@ def test_builds_for_tests_cannot_be_published(release, build, change):
 
 def test_trusted_keys(release, build, tmp_path, monkeypatch):
     developer = Developer(tmp_path / "developer")
+    monkeypatch.setattr(release, "TRUSTED_ROOT", tmp_path / "root.json")
+    release.TRUSTED_ROOT.write_bytes(developer.trusted_root)
     add(build, f"{UPDATE}/root.json", developer.trusted_root)
     report = release.pack(build, tmp_path / "releases", []) / "RELEASE_REPORT.txt"
     assert "can verify updates" in report.read_text("utf-8")
@@ -226,6 +229,18 @@ def test_trusted_keys(release, build, tmp_path, monkeypatch):
     monkeypatch.setattr(release, "datetime", type("Later", (), {"now": lambda _zone: later}))
     with pytest.raises(release.ReleaseError, match="less than 90 days"):
         release.check(release.read_build(build), [])
+
+
+def test_release_without_the_keys_of_the_source_code_is_refused(release, build, tmp_path):
+    """It would be a version that can never update itself, or that believes somebody else."""
+    add(build, f"{UPDATE}/root.json", Developer(tmp_path / "somebody").trusted_root)
+    with pytest.raises(release.ReleaseError, match="not the one of the source code"):
+        release.check(release.read_build(build), [])
+    (build / UPDATE / "root.json").rename(tmp_path / "root.json")
+    release.write_list(build)
+    with pytest.raises(release.ReleaseError, match=f"missing: {UPDATE}/root.json"):
+        release.pack(build, tmp_path / "releases", [])
+    assert not (tmp_path / "releases").exists()
 
 
 def test_tag_has_to_fit_to_the_source_code(release, monkeypatch, capsys):

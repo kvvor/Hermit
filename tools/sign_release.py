@@ -25,7 +25,7 @@ from hermit.updater import NEEDS_UPDATER
 from hermit.updates.metadata import artifact_name
 from hermit.updates.package import FOLDER, MANIFEST, ReleaseManifest, contents_name, digest_of
 from release import CHECKSUMS, NOTES
-from signing import KEYS, METADATA
+from signing import KEYS, METADATA, TRUSTED_ROOT
 from update_repository import (
     RepositoryProblem,
     UpdateRepository,
@@ -66,10 +66,24 @@ def read_release(folder: Path) -> tuple[Path, ReleaseManifest]:
     return archive, manifest
 
 
+def keys_inside(archive: Path, version: str) -> bytes:
+    """The key list in the archive itself. It decides whether this version finds the next one."""
+    name = f"{FOLDER}/{contents_name(version)}/hermit/resources/update/{TRUSTED_ROOT.name}"
+    with zipfile.ZipFile(archive) as zipped:
+        try:
+            return zipped.read(name)
+        except KeyError as exc:
+            raise RepositoryProblem(
+                "The archive contains no trusted key, so this version could never update itself. "
+                "Build it again."
+            ) from exc
+
+
 def sign(folder: Path, metadata: Path, key: Path) -> None:
     trusted, repository = signing.trusted_root(), UpdateRepository(metadata)
     archive, manifest = read_release(folder)
     known = repository.check_like_hermit(trusted)
+    repository.check_like_hermit(keys_inside(archive, manifest.version))
     if known and manifest.version in {entry.version for entry in known}:
         raise RepositoryProblem(f"Version {manifest.version} is already signed. Use a new number.")
     signer = get_signer(key)
@@ -86,7 +100,8 @@ def check(folder: Path, metadata: Path, present: Path | None = None) -> None:
     """Do what an existing Hermit will do with these files, which may know ``present`` ones."""
     repository = UpdateRepository(metadata)
     archive, manifest = read_release(folder)
-    repository.check_like_hermit(signing.trusted_root(), archive)
+    for keys in (signing.trusted_root(), keys_inside(archive, manifest.version)):
+        repository.check_like_hermit(keys, archive)
     if present is not None:
         _check_order(repository, UpdateRepository(present))
     if not check_checksums(folder / CHECKSUMS, repository.root.signed):
@@ -98,6 +113,7 @@ def check(folder: Path, metadata: Path, present: Path | None = None) -> None:
     ]
     print("Signed description\n" + json.dumps(listed.to_dict(), indent=2, ensure_ascii=False))
     print(f"\n[ok] Hermit accepts version {manifest.version} as an update")
+    print("[ok] This version trusts the same keys, so it can find the next one")
     print(f"[ok] {CHECKSUMS}.sig belongs to the release key")
 
 

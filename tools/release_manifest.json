@@ -27,6 +27,7 @@
     "{app}/zxingcpp/zxingcpp.pyd",
     "{app}/certifi/cacert.pem",
     "{app}/hermit/resources/update/source.json",
+    "{app}/hermit/resources/update/root.json",
     "{app}/release.json"
   ],
   "allowed": [

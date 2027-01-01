@@ -12,8 +12,8 @@ import signing
 import update_keys
 from hermit.core.release_version import parse_version
 from hermit.updates.metadata import artifact_name
-from update_repository import UpdateRepository, load_key
-from update_tools import package_of
+from update_repository import UpdateRepository, load_key, new_key, signer_for
+from update_tools import package_of, release_files
 
 VERSION, NEXT = "0.4.0-alpha.1", "0.4.0-alpha.2"
 OFFLINE, ONLINE = "correct horse root", "correct horse release"
@@ -47,11 +47,13 @@ def developer(tmp_path, monkeypatch):
             options = ["--key", str(self.keys / f"{key}.pem"), "--metadata", str(self.metadata)]
             return sign_release.main([*map(str, arguments), *options])
 
-        def release(self, version):
+        def release(self, version, *, keys="root.json"):
             folder = tmp_path / f"v{version}"
             folder.mkdir()
             archive = folder / artifact_name(version)
-            archive.write_bytes(package_of(version))
+            name = f"app-{version}/hermit/resources/update/root.json"
+            inside = {name: (tmp_path / keys).read_bytes()} if keys else {}
+            archive.write_bytes(package_of(version, release_files(version, extra=inside)))
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             (folder / "SHA256SUMS").write_text(f"{digest} *{archive.name}\n")
             (folder / "RELEASE_NOTES.md").write_text("- Новое", "utf-8")
@@ -167,6 +169,21 @@ def test_metadata_of_somebody_else_are_not_continued(ready, developer, tmp_path,
     (tmp_path / "root.json").write_bytes(trusted)
     assert ready.sign("sign", folder) == 1
     assert "Hermit would refuse these files" in capsys.readouterr().err
+
+
+def test_version_that_could_not_update_itself_is_not_signed(ready, tmp_path, capsys):
+    """Its users would have to install every later version by hand."""
+    folder = ready.release(VERSION, keys=None)
+    assert ready.sign("sign", folder) == 1
+    assert "contains no trusted key" in capsys.readouterr().err
+    somebody = UpdateRepository(tmp_path / "somebody")
+    keys = [signer_for(new_key()) for _ in range(3)]
+    (tmp_path / "other.json").write_bytes(somebody.create(keys[:1], *keys[1:]))
+    other = ready.release(NEXT, keys="other.json")
+    assert ready.sign("sign", other) == 1
+    assert "Hermit would refuse these files" in capsys.readouterr().err
+    assert ready.versions() == []
+    assert not (folder / "SHA256SUMS.sig").exists() and not (other / "SHA256SUMS.sig").exists()
 
 
 def test_build_server_uses_the_variables(ready, monkeypatch, capsys):

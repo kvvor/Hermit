@@ -29,7 +29,7 @@ from pathlib import Path, PurePosixPath
 
 from tuf.api.metadata import Metadata, Root
 
-from hermit import __version__
+from hermit import __version__, resources
 from hermit.core.errors import HermitError
 from hermit.core.release_version import channel_of, parse_version
 from hermit.network.tor.bundle import load_manifest
@@ -44,6 +44,8 @@ CHANGELOG = ROOT / "CHANGELOG.md"
 CHECKSUMS = "SHA256SUMS"
 NOTES = "RELEASE_NOTES.md"
 REPORT = "RELEASE_REPORT.txt"
+#: The keys that every copy of Hermit trusts from its first start. See docs/SIGNING.md.
+TRUSTED_ROOT = resources.UPDATE / "root.json"
 
 #: Every other source of updates belongs to a test, and must not be published.
 OFFICIAL_SOURCE = {
@@ -179,13 +181,15 @@ def _wrong_update_source(files: dict[str, bytes]) -> list[str]:
     root = trusted_root(files)
     if isinstance(root, str):
         problems.append(root)
+    elif root is not None and files[f"{folder}/root.json"] != TRUSTED_ROOT.read_bytes():
+        problems.append(f"the trusted key list is not the one of the source code: {folder}")
     others = [name for name in files if name.startswith(f"{folder}/")]
     known = {f"{folder}/source.json", f"{folder}/root.json"}
     return problems + [f"unexpected: {name}" for name in others if name not in known]
 
 
 def trusted_root(files: dict[str, bytes]) -> Root | str | None:
-    """The first trusted keys, or what is wrong with them. ``None`` if the build has none."""
+    """The first trusted keys, or what is wrong with them. ``None`` if the file is missing."""
     data = files.get(f"{contents_name(__version__)}/hermit/resources/update/root.json")
     if data is None:
         return None
@@ -310,18 +314,8 @@ def unpack(folder: Path, target: Path) -> Path:
 def report(archive: Path, files: dict[str, bytes], digest: str) -> str:
     """For people. It only names what this program has checked itself."""
     root = trusted_root(files)
-    if isinstance(root, Root):
-        keys = ", ".join(key[:16] for key in root.roles[Root.type].keyids)
-        updates = [
-            "can verify updates",
-            f"  root keys            {keys}",
-            f"  key list             version {root.version}, valid until {root.expires:%Y-%m-%d}",
-        ]
-    else:
-        updates = [
-            "NOT SET UP. This build contains no trusted key, so it cannot",
-            "  update itself. Hermit says so in its settings. See docs/SIGNING.md.",
-        ]
+    assert isinstance(root, Root)  # Without valid keys, the check has stopped the release.
+    keys = ", ".join(key[:16] for key in root.roles[Root.type].keyids)
     size = sum(map(len, files.values()))
     lines = [
         f"Release verification report for Hermit {__version__}",
@@ -335,8 +329,9 @@ def report(archive: Path, files: dict[str, bytes], digest: str) -> str:
         f"SHA-256                {digest}",
         f"Tor                    {load_manifest()['tor']}",
         f"Updater                {UPDATER_VERSION}",
-        f"Automatic updates      {updates[0]}",
-        *updates[1:],
+        "Automatic updates      can verify updates",
+        f"  root keys            {keys}",
+        f"  key list             version {root.version}, valid until {root.expires:%Y-%m-%d}",
         "",
         "Checked in the archive",
         "  [ok] Every file is allowed by tools/release_manifest.json, and none is missing",
@@ -346,6 +341,7 @@ def report(archive: Path, files: dict[str, bytes], digest: str) -> str:
         "  [ok] The files of Tor are the pinned ones of the Tor Project",
         "  [ok] The list of files is exact, and the updater accepts the structure",
         "  [ok] Updates come from the repository of Hermit and from nowhere else",
+        "  [ok] The trusted keys are the ones in the source code",
         "",
         "Not part of this report",
         "  The tests, and the start of the unpacked program. tools/build_windows.ps1 does both",
