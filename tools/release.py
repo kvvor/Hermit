@@ -11,7 +11,9 @@ a report of all checks. ``tools/sign_release.py`` adds the signatures. Nothing i
 replaced: an existing folder with the same name gets the time in its name first.
 
 Every file has to be allowed by ``tools/release_manifest.json``. Independently of its name, no
-file may contain a database, a private key, or the paths and the name of the developer.
+file may contain a database, a private key, or the paths and the name of the developer. Packages of
+others can contain paths of the computer where they were made. Such a path is only accepted if the
+manifest names it together with the SHA-256 of the file.
 """
 
 import argparse
@@ -69,6 +71,10 @@ _KEY_BLOCK = re.compile(
 _ONION_KEY = b"== ed25519v1-secret: type0 =="
 #: The name of an account that says nothing about a person, and is part of many texts.
 _COMMON_NAMES = {"user", "users", "admin", "administrator", "runneradmin"}
+#: The folder of the account on every Windows computer of GitHub. Many packages are made there too,
+#: and name it in their files. Every computer looks for it, so that a build that passes on the
+#: computer of the developer is not refused on GitHub.
+GITHUB_HOME = "C:\\Users\\runneradmin"
 
 
 class ReleaseError(Exception):
@@ -129,6 +135,7 @@ def problems_of(files: dict[str, bytes], rules: dict, private: list[bytes]) -> l
         f"{contents}/tor/{name}": entry["sha256"]
         for name, entry in load_manifest()["files"].items()
     }
+    foreign = {entry["file"].replace("{app}", contents): entry for entry in rules["foreign_paths"]}
     for path, data in sorted(files.items()):
         parts = PurePosixPath(path)
         if not package.is_safe_name(path):
@@ -141,19 +148,26 @@ def problems_of(files: dict[str, bytes], rules: dict, private: list[bytes]) -> l
                 problems.append(f"unexpected: {path}")
         if path in pinned and hashlib.sha256(data).hexdigest() != pinned[path]:
             problems.append(f"differs from the pinned file of the Tor Project: {path}")
-        problems += [f"{what}: {path}" for what in _private_contents(data, private)]
+        found = _private_contents(data, private, foreign.get(path))
+        problems += [f"{what}: {path}" for what in found]
     return problems + _wrong_list(files) + _wrong_update_source(files)
 
 
-def _private_contents(data: bytes, private: list[bytes]) -> list[str]:
+def _private_contents(data: bytes, private: list[bytes], foreign: dict | None) -> list[str]:
+    """``foreign`` is a path that somebody has already seen in exactly this file of a package."""
     found = []
     if data.startswith(_SQLITE):
         found.append("contains a database")
     if _KEY_BLOCK.search(data) or data.startswith(_ONION_KEY):
         found.append("contains a private key")
-    lowered = data.lower()
-    if any(text in lowered for text in private):
-        found.append("contains a path or the name of the developer")
+    searched = data.lower()
+    if foreign is not None and hashlib.sha256(data).hexdigest() == foreign["sha256"]:
+        for known in spellings(foreign["path"]):
+            searched = searched.replace(known, b"\x00")
+    named = next((text for text in private if text in searched), None)
+    if named is not None:
+        readable = named.replace(b"\x00", b"").decode("utf-8", "replace")
+        found.append(f"contains a path or the name of the developer ({readable})")
     return found
 
 
@@ -204,13 +218,22 @@ def trusted_root(files: dict[str, bytes]) -> Root | str | None:
 
 
 def private_texts() -> list[bytes]:
-    """Texts of this computer that must not be in a release, in both encodings of Windows."""
-    texts = {str(Path.home()), Path.home().as_posix(), str(ROOT / "src"), (ROOT / "src").as_posix()}
+    """Texts of this computer, and of the ones of GitHub, that must not be in a release."""
+    texts = [str(Path.home()), str(ROOT / "src"), GITHUB_HOME]
     name = getpass.getuser()
     if name.lower() not in _COMMON_NAMES and len(name) > 3:
-        texts.add(name)
-    lowered = [text.lower() for text in texts]
-    return [text.encode(encoding) for text in lowered for encoding in ("utf-8", "utf-16-le")]
+        texts.append(name)
+    return [spelling for text in texts for spelling in spellings(text)]
+
+
+def spellings(text: str) -> list[bytes]:
+    """How a path or a name can appear in a file: normal, in a URL or quoted as in JSON.
+
+    Both encodings of Windows. Small letters are made from the bytes, as in the files. Other
+    letters than A to Z would not be found otherwise.
+    """
+    forms = {text, text.replace("\\", "/"), text.replace("\\", "\\\\")}
+    return [form.encode(code).lower() for form in sorted(forms) for code in ("utf-8", "utf-16-le")]
 
 
 # --- Files ----------------------------------------------------------------------------------------
@@ -337,7 +360,8 @@ def report(archive: Path, files: dict[str, bytes], digest: str) -> str:
         "  [ok] Every file is allowed by tools/release_manifest.json, and none is missing",
         "  [ok] No profile, identity, database, log, password or runtime file of Tor",
         "  [ok] No private key and no database in any file, whatever its name is",
-        "  [ok] No path and no name of the account that has made the build",
+        "  [ok] No path and no name of the account that has made the build. Paths of others that",
+        "       were already in a package are named in tools/release_manifest.json",
         "  [ok] The files of Tor are the pinned ones of the Tor Project",
         "  [ok] The list of files is exact, and the updater accepts the structure",
         "  [ok] Updates come from the repository of Hermit and from nowhere else",

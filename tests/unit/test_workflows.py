@@ -67,6 +67,18 @@ def test_nothing_is_published_without_somebody_who_starts_it():
     assert [job.index(part) for part in order] == sorted(job.index(part) for part in order)
 
 
+def test_every_release_is_built_and_checked_in_the_same_way():
+    """What the build for Windows has shown before a tag is also true for the release."""
+    assert "uses: ./.github/workflows/build-windows.yml" in jobs("release.yml")["build"]
+    build = TEXTS["build-windows.yml"]
+    assert re.findall(r"build_windows\.ps1(.*)", build) == [" -Release"]  # Skips nothing.
+    script = (ROOT.parent / "tools" / "build_windows.ps1").read_text("utf-8")
+    order = ["$releaseTool check $result", "$releaseTool pack $result", "smoke_test.py"]
+    assert [script.index(part) for part in order] == sorted(script.index(part) for part in order)
+    for name in ("build-windows.yml", "release.yml", "action.yml"):
+        assert "continue-on-error" not in TEXTS[name]
+
+
 def test_tests_come_before_the_build_and_the_signature():
     release = jobs("release.yml")
     assert "needs: check" in release["tests"]

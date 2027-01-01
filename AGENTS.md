@@ -69,7 +69,8 @@ powershell -ExecutionPolicy Bypass -File tools\packaged_github_test.ps1 SCENARIO
   start separate processes.
 - **Do not raise the versions of `rns` or `lxmf`** without checking every point in
   `network/rns_compat.py` and running the network tests.
-- **New files in the build** have to be allowed in `tools/release_manifest.json`. Look at them first.
+- **New files in the build** have to be allowed in `tools/release_manifest.json`. Look at them first. A path that a package
+  already contains is only accepted for one file with its SHA-256, see "Paths of others" in `docs/BUILDING.md`.
 - **The version** is only written in `src/hermit/__init__.py`, and has a section in `CHANGELOG.md`.
 - **Colours, sizes and texts** belong in `ui/theme.py`, `dark.qss` and `ui/strings.py`.
 - **Tests** never use the real profile. Mocked tests are not evidence that the network works.

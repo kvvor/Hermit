@@ -61,12 +61,31 @@ A file that no rule in the manifest allows stops the release, so nothing gets in
 - the Tor files must have the pinned SHA-256,
 - names of private files (identities, databases, logs, credentials, keys, cookies, Tor data) are refused,
 - independently of its name, no file may be a database, contain a private key, or contain the paths or the user
-  name of the developer,
+  name of the developer. The paths are also found in URLs and in JSON. Every computer also looks for the folder of the
+  account on GitHub, `C:\Users\runneradmin`, so a build is accepted here and there or nowhere,
 - updates have to come from the repository of Hermit, and the trusted keys have to be exactly
   `src\hermit\resources\update\root.json`. Without them, a version could never update itself.
 
 Rules name exact places. Files such as `sqlite3.dll` or licences are therefore not rejected because of their names.
 After an update of a library, new files may have to be added to the manifest. Look at them first.
+
+The two programs contain further files in compressed form. The check does not look into these parts.
+
+### Paths of others
+
+Many packages are made on GitHub, and some of their files contain the path of a build there. That says nothing about the
+developer of Hermit, but the check cannot know it. `foreign_paths` in the manifest therefore names each of these paths, with the
+package, the file and its SHA-256. In exactly this file, exactly this path is ignored. Everything else in it is still searched.
+
+If the check or `test_release.py` stops after the update of a package, or because of a new one:
+
+1. Download its wheel from PyPI, and compare its SHA-256 with `requirements-lock.txt`.
+2. Compare the file in the wheel with the one in the build. If they differ, the path comes from this computer. Do not
+   publish the build, and install the package again with the commands above.
+3. Look at every path in the file. Only if all of them begin with `C:\Users\runneradmin`, enter the version, the SHA-256 and the
+   longest common part of the path.
+
+Never enter the path of a person, a part of a name with `*`, or a file that was compiled on this computer.
 
 ## Update Tor
 

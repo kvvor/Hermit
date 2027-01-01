@@ -1,5 +1,5 @@
 {
-  "description": "What a release of Hermit for Windows may contain. A file that no rule allows stops the release. Paths are relative to the folder Hermit, {app} is the folder of the version, * does not match a slash, ** matches everything. The names in forbidden_names are refused even if a pattern allows them, but not if they are required.",
+  "description": "What a release of Hermit for Windows may contain. A file that no rule allows stops the release. Paths are relative to the folder Hermit, {app} is the folder of the version, * does not match a slash, ** matches everything. The names in forbidden_names are refused even if a pattern allows them, but not if they are required. foreign_paths names paths that were already in a file when its publisher released the package. They come from the computers of others. Each entry is only valid for one path in one file with exactly this SHA-256, see docs/BUILDING.md.",
   "required": [
     "Hermit.exe",
     "HermitUpdater.exe",
@@ -99,5 +99,21 @@
     "lock",
     ".env*",
     "direct_url.json"
+  ],
+  "foreign_paths": [
+    {
+      "package": "cryptography==51.0.1",
+      "file": "{app}/cryptography/hazmat/bindings/_rust.pyd",
+      "sha256": "2ae1a27cbab160132751b03aea62b83a397ba1c050e17e786204c1061dc3468b",
+      "path": "C:\\Users\\runneradmin\\.cargo\\registry\\src\\",
+      "reason": "Its developers compile it on GitHub, and Rust writes the names of source files into the program."
+    },
+    {
+      "package": "zxing-cpp==3.2.2",
+      "file": "{app}/zxing_cpp-3.2.2.dist-info/DELVEWHEEL",
+      "sha256": "e13bf52846e6fc663293318f8f0703d40bfc86fb69daafc3c747a9487796a84a",
+      "path": "C:\\Users\\runneradmin\\AppData\\Local\\Temp\\cibw-run-",
+      "reason": "Its developers make the package on GitHub, and this file records the command."
+    }
   ]
 }

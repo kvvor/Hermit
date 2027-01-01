@@ -2,8 +2,11 @@
 
 import hashlib
 import json
+import sys
+import sysconfig
 import zipfile
 from datetime import UTC, datetime, timedelta
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -156,6 +159,161 @@ def test_private_contents_are_found_under_any_name(release, build, data, problem
     texts = [r"c:\users\somebody".encode(code) for code in ("utf-8", "utf-16-le")]
     with pytest.raises(release.ReleaseError, match=problem):
         release.check(release.read_build(build), texts)
+
+
+# --- Paths and names ------------------------------------------------------------------------------
+
+COMPILED = f"{APP}/cryptography/hazmat/bindings/_rust.pyd"
+CARGO = rb"C:\Users\runneradmin\.cargo\registry\src\index.crates.io-1\asn1-0.1\src\lib.rs"
+
+
+@pytest.fixture
+def computer(monkeypatch):
+    """Let the check run with the account of somebody else."""
+
+    def use(home: str, account: str) -> None:
+        for variable in ("HOME", "USERPROFILE"):
+            monkeypatch.setenv(variable, home)
+        for variable in ("LOGNAME", "USER", "LNAME", "USERNAME"):
+            monkeypatch.setenv(variable, account)
+        assert str(Path.home()) == home
+
+    return use
+
+
+def on_github(computer) -> None:
+    computer(tool.GITHUB_HOME, "runneradmin")
+
+
+def on_my_computer(computer) -> None:
+    computer(r"C:\Users\Somebody", "Somebody")
+
+
+@pytest.fixture
+def reviewed(release, build, tmp_path, monkeypatch):
+    """A build with a library from GitHub, whose path somebody has seen and entered."""
+    data = b"\x7f code " + CARGO + b"\x00 more code " + CARGO
+    rules = json.loads(release.RULES.read_text("utf-8"))
+    (entry,) = [e for e in rules["foreign_paths"] if e["file"].endswith("_rust.pyd")]
+    entry["sha256"] = hashlib.sha256(data).hexdigest()
+    monkeypatch.setattr(release, "RULES", tmp_path / "rules.json")
+    release.RULES.write_text(json.dumps(rules), "utf-8")
+    add(build, COMPILED, data)
+    return data
+
+
+@pytest.mark.parametrize("where", [on_github, on_my_computer])
+def test_path_of_others_is_only_accepted_in_the_reviewed_file(
+    release, build, reviewed, computer, tmp_path, where
+):
+    """Run 53122403486: cryptography is compiled on GitHub, like the release of Hermit."""
+    where(computer)
+    release.pack(build, tmp_path / "releases")
+
+    def refused() -> bool:
+        with pytest.raises(release.ReleaseError, match=r"developer \(c:.users.runneradmin\)"):
+            release.check(release.read_build(build))
+        return True
+
+    add(build, COMPILED, reviewed + b"\x00")  # Another version, or compiled by somebody else.
+    assert refused()
+    add(build, COMPILED, reviewed)
+    add(build, f"{APP}/cryptography/hazmat/bindings/_other.pyd", reviewed)
+    assert refused()
+
+
+@pytest.mark.parametrize(
+    ("where", "secret", "problem"),
+    [
+        (on_my_computer, rb"C:\Users\Somebody\.cargo\registry\src\lib.rs", "developer"),
+        (on_my_computer, rb"C:\Users\runneradmin\AppData\Local\Temp\hermit", "developer"),
+        (on_github, rb"C:\Users\runneradmin\AppData\Local\Temp\hermit", "developer"),
+        (
+            on_github,
+            b"-----BEGIN PRIVATE KEY-----\n" + b"QUJD" * 20 + b"\n-----END PRIVATE KEY-----",
+            "private key",
+        ),
+    ],
+)
+def test_reviewed_file_is_still_searched_for_everything_else(
+    release, build, reviewed, computer, where, secret, problem
+):
+    """Even if somebody has entered the SHA-256 without looking at the whole file."""
+    where(computer)
+    data = reviewed + b"\x00" + secret
+    rules = release.RULES.read_text("utf-8")
+    old, new = (hashlib.sha256(content).hexdigest() for content in (reviewed, data))
+    assert old in rules
+    release.RULES.write_text(rules.replace(old, new), "utf-8")
+    add(build, COMPILED, data)
+    with pytest.raises(release.ReleaseError, match=problem):
+        release.check(release.read_build(build))
+
+
+@pytest.mark.parametrize(
+    ("home", "account"),
+    [
+        (r"C:\Users\Somebody", "Somebody"),
+        (r"C:\Users\User", "User"),  # The name is common, but the path is not.
+        ("C:\\Users\\Иван", "Иван"),
+        (tool.GITHUB_HOME, "runneradmin"),
+    ],
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16-le"])
+def test_own_paths_are_found_in_every_spelling(release, build, computer, home, account, encoding):
+    computer(home, account)
+    spellings = [
+        f"{home}\\Hermit\\main.py",
+        f"{home.upper()}\\x" if home.isascii() else f"{home}\\x",
+        "file:///" + home.replace("\\", "/") + "/Hermit",
+        json.dumps({"source": f"{home}\\Hermit"}, ensure_ascii=False),
+        repr([f"{home}\\Hermit"]),
+        str(release.ROOT / "src" / "hermit" / "main.py"),
+    ]
+    for name in (COMPILED, f"{APP}/PySide6/QtCore.pyd", f"{APP}/lxmf-1.dist-info/METADATA"):
+        for text in spellings:
+            files = release.read_build(build) | {name: f"… {text} …".encode(encoding)}
+            with pytest.raises(release.ReleaseError, match=rf"of the developer \(.*{name}"):
+                release.check(files)
+
+
+def test_names_are_found_but_not_those_of_everybody(release, build, computer):
+    computer(r"D:\Home", "Kowalski")
+    add(build, f"{APP}/PySide6/a.dll", b"made by KOWALSKI")
+    with pytest.raises(release.ReleaseError, match=r"developer \(kowalski\)"):
+        release.check(release.read_build(build))
+    computer(r"D:\Home", "runneradmin")
+    add(build, f"{APP}/PySide6/a.dll", b"made by runneradmin, a user")
+    release.check(release.read_build(build))
+
+
+def foreign_paths() -> list[dict]:
+    return json.loads(tool.RULES.read_text("utf-8"))["foreign_paths"]
+
+
+def test_exceptions_are_narrow():
+    """One file, one content, and never a path that could belong to a person."""
+    locked = (tool.ROOT / "requirements-lock.txt").read_text("utf-8").split()
+    for entry in foreign_paths():
+        assert set(entry) == {"package", "file", "sha256", "path", "reason"} and entry["reason"]
+        assert entry["package"] in locked, "see “Paths of others” in docs/BUILDING.md"
+        assert entry["file"].startswith("{app}/") and "*" not in entry["file"]
+        assert len(bytes.fromhex(entry["sha256"])) == 32
+        inside = entry["path"].removeprefix(tool.GITHUB_HOME + "\\")
+        assert inside != entry["path"] and inside.count("\\") >= 3
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the packages for Windows are not here")
+@pytest.mark.parametrize("where", [on_github, on_my_computer])
+@pytest.mark.parametrize("entry", foreign_paths(), ids=lambda entry: entry["package"])
+def test_real_files_of_packages_can_be_published(release, build, computer, where, entry):
+    package, _, locked = entry["package"].partition("==")
+    if version(package) != locked:
+        pytest.skip(f"{package} {version(package)} is installed, and never gets into a release")
+    name = entry["file"].removeprefix("{app}/")
+    add(build, f"{APP}/{name}", (Path(sysconfig.get_path("purelib")) / name).read_bytes())
+    where(computer)
+    release.check(release.read_build(build))
 
 
 def test_text_about_keys_is_no_key(release, build):
