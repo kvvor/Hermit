@@ -44,6 +44,9 @@ NO_PROGRESS = (
 NOT_ANSWERING = "Tor has started, but it does not answer."
 SILENT = "Tor does not answer at the moment. Hermit waits for it."
 CONFIGURATION_REFUSED = "Tor has refused its configuration. Details are in the log file."
+ENDED_EARLY = "Tor has ended while it was starting. Hermit starts it again."
+#: The last message of Tor if its configuration is the reason for the end.
+_REFUSAL = "Reading config failed"
 
 #: Answers of the SOCKS port. The numbers above 0xF0 are extensions of Tor for onion services.
 _SOCKS_ERRORS = {
@@ -80,6 +83,8 @@ class TorManager:
         self._is_stopping = False
         self._retry_requested = False
         self._process: subprocess.Popen[bytes] | None = None
+        self._output: threading.Thread | None = None
+        self._is_refused = False
         self._control: ControlConnection | None = None
         self._socks_port: int | None = None
         self._service: OnionService | None = None
@@ -199,6 +204,8 @@ class TorManager:
             except (NetworkError, ControlError) as exc:
                 is_permanent = isinstance(exc, NetworkError)
                 problem = exc.user_message if isinstance(exc, HermitError) else NOT_ANSWERING
+                if isinstance(exc, _EndedEarly):
+                    problem = ENDED_EARLY
                 log.error("Tor: %s", exc)
             except Exception:  # last resort of a thread
                 log.exception("Tor could not be controlled")
@@ -292,10 +299,11 @@ class TorManager:
             raise NetworkError(
                 "Windows did not allow Hermit to start Tor. A virus scanner may block it."
             ) from exc
-        self._process = process
-        threading.Thread(
-            target=_forward_output, args=(process,), name="hermit-tor-log", daemon=True
-        ).start()
+        self._process, self._is_refused = process, False
+        self._output = threading.Thread(
+            target=self._forward_output, args=(process,), name="hermit-tor-log", daemon=True
+        )
+        self._output.start()
         return process
 
     def _wait_for_control_port(self, process: subprocess.Popen[bytes]) -> int:
@@ -303,7 +311,12 @@ class TorManager:
         deadline = time.monotonic() + _START_TIMEOUT
         while not self._is_stopping:
             if process.poll() is not None:
-                raise NetworkError(CONFIGURATION_REFUSED)
+                assert self._output is not None
+                self._output.join(5)  # The reason is in the last lines.
+                if self._is_refused:
+                    raise NetworkError(CONFIGURATION_REFUSED)
+                # Somebody has ended it, or it has crashed. Another attempt can succeed.
+                raise _EndedEarly(f"The process has ended early with code {process.returncode}.")
             if time.monotonic() > deadline:
                 raise ControlError(NOT_ANSWERING)
             try:
@@ -350,6 +363,19 @@ class TorManager:
                 log.warning("Tor did not end by itself")
                 process.kill()
                 process.wait(5)
+
+    def _forward_output(self, process: subprocess.Popen[bytes]) -> None:
+        """Write the messages of Tor to the log. Tor removes addresses from them itself."""
+        levels = {"[warn]": logging.WARNING, "[err]": logging.ERROR}
+        assert process.stdout is not None
+        with process.stdout as output:
+            for raw in output:
+                line = raw.decode("utf-8", "replace").strip()
+                if _REFUSAL in line and process is self._process:
+                    self._is_refused = True
+                level = line.partition("] ")[0].rpartition(" ")[2]
+                text = line.partition("] ")[2] or line
+                log.log(levels.get(f"{level}]", logging.DEBUG), "%s", text)
 
     # --- Events (called on the thread of the control connection) ----------------------------------
 
@@ -408,20 +434,13 @@ class TorManager:
             self._changed.notify_all()
 
 
+class _EndedEarly(ControlError):
+    """The process has ended before Hermit could talk to it."""
+
+
 def _code_of(error: ProxyError) -> int:
     """The code of a SOCKS answer. The library only mentions those of Tor in its message."""
     if error.error_code is not None:
         return error.error_code
     match = re.search(r"0X([0-9A-F]{1,2})$", str(error))
     return int(match.group(1), 16) if match else 0
-
-
-def _forward_output(process: subprocess.Popen[bytes]) -> None:
-    """Write the messages of Tor to the log. Tor removes addresses from them itself."""
-    levels = {"[warn]": logging.WARNING, "[err]": logging.ERROR}
-    assert process.stdout is not None
-    with process.stdout as output:
-        for raw in output:
-            line = raw.decode("utf-8", "replace").strip()
-            level, _, text = line.partition("] ")[0].rpartition(" ")[2], "", line
-            log.log(levels.get(f"{level}]", logging.DEBUG), "%s", text.partition("] ")[2] or text)

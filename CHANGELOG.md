@@ -29,6 +29,8 @@
 ### Fixed
 
 - Starting and stopping Tor at the same moment could leave a connection that never became ready
+- If the Tor program was ended while it was starting, for example by a virus scanner, Hermit blamed its configuration and did
+  not start it again by itself. Nothing was sent without Tor
 - Hermit could stop reacting when a long conversation was scrolled while messages arrived
 - After a connection was replaced, for example because Tor had restarted, Hermit could take the silence of the old one for the
   answer that the other program supports neither replies nor read receipts, and believed it for twelve hours

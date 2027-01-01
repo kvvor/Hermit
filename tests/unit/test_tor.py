@@ -20,7 +20,7 @@ from hermit.network.connector import Connector
 from hermit.network.tor.bundle import MISSING, NOT_SUPPORTED, TorBundle, load_manifest
 from hermit.network.tor.configuration import TorDirectories, render_torrc
 from hermit.network.tor.control import ControlConnection, ControlError, parse_pairs
-from hermit.network.tor.manager import TorManager
+from hermit.network.tor.manager import CONFIGURATION_REFUSED, ENDED_EARLY, TorManager
 from hermit.network.tor.onion_service import OnionService
 from hermit.utils.onion import is_onion_address
 
@@ -196,6 +196,36 @@ def test_crashed_process_is_replaced_and_the_service_returns_with_its_address(to
     wait(lambda: service.status.state is OnionState.PUBLISHED)
     assert service.status.address == ONION
     assert len(keys) == 1  # The stored key was used, not a new one.
+
+
+def test_process_that_ends_while_it_starts_is_started_again(tor, monkeypatch):
+    """A virus scanner or a crash is no wrong configuration. Without this, Tor never came back."""
+    problems = []
+    original = tor._set
+
+    def remember(state, progress=0, step="", problem=None):
+        problems.append((state, problem))
+        original(state, progress, step, problem)
+
+    monkeypatch.setattr(tor, "_set", remember)
+    (tor.runtime / "ends.txt").write_text("Jan 01 [notice] Opening\n" * 3, "utf-8")
+    tor.start()
+    wait(lambda: tor.status.is_connected)
+    assert problems.count((TorState.RECONNECTING, ENDED_EARLY)) == 3
+    assert TorState.ERROR not in [state for state, _ in problems]
+
+
+def test_refused_configuration_is_not_tried_again_and_again(tor):
+    (tor.runtime / "ends.txt").write_text(
+        "Jan 01 13:17:01.218 [err] Reading config failed--see warnings above.\n", "utf-8"
+    )
+    tor.start()
+    wait(lambda: tor.status.state is TorState.ERROR)
+    assert tor.status.problem == CONFIGURATION_REFUSED
+    time.sleep(0.5)  # The pause between two attempts is much shorter in these tests.
+    assert tor.status.state is TorState.ERROR
+    tor.retry()  # The button for another attempt still works.
+    wait(lambda: tor.status.is_connected)
 
 
 def test_process_that_stops_to_answer_is_noticed(tor, monkeypatch):

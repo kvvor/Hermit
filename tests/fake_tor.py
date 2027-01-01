@@ -2,7 +2,8 @@
 
 It accepts the same command line as Tor. SOCKS connections are answered according to the file
 ``targets.json`` beside its configuration: {"name:port": port on this computer, or an error code}.
-Every request is written to ``requests.txt``. A file ``hang`` makes it stop to answer.
+Every request is written to ``requests.txt``. A file ``hang`` makes it stop to answer. Each line of
+``ends.txt`` lets one start fail: the process prints it and ends, before it opens any port.
 """
 
 import contextlib
@@ -135,5 +136,14 @@ def forward(source: socket.socket, target: socket.socket) -> None:
             connection.shutdown(socket.SHUT_RDWR)
 
 
+def end_early(ends: Path) -> None:
+    if ends.exists() and (lines := ends.read_text("utf-8").splitlines()):
+        ends.write_text("\n".join(lines[1:]), "utf-8")
+        print(lines[0], flush=True)  # noqa: T201 - Tor does the same.
+        sys.exit(1)
+
+
 if __name__ == "__main__":
-    FakeTor(Path(sys.argv[sys.argv.index("-f") + 1]).read_text("utf-8")).run()
+    torrc = Path(sys.argv[sys.argv.index("-f") + 1])
+    end_early(torrc.with_name("ends.txt"))
+    FakeTor(torrc.read_text("utf-8")).run()
