@@ -126,8 +126,9 @@ class UpdateStatus:
     is_postponed: bool = False
     last_success: float = 0.0
     last_attempt: float = 0.0
-    #: Every version that is known and signed, the newest first.
-    history: tuple[SignedRelease, ...] = field(default=(), repr=False)
+    #: Every signed version, the newest first. ``None`` until a list was received and verified. An
+    #: empty list is an answer as well: the developer does not offer any version.
+    history: tuple[SignedRelease, ...] | None = field(default=None, repr=False)
 
     @property
     def is_busy(self) -> bool:

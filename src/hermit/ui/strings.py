@@ -1,5 +1,7 @@
 """All texts of the interface in one place, as preparation for translations."""
 
+from collections.abc import Sequence
+
 from hermit.config.settings import MessagePolicy
 from hermit.core.endpoint_check import EndpointResult
 from hermit.models.access import (
@@ -29,6 +31,7 @@ from hermit.models.update import (
     CheckInterval,
     Obstacle,
     Progress,
+    SignedRelease,
     UpdateCheck,
     UpdateState,
     UpdateStatus,
@@ -431,6 +434,7 @@ FULL_NOTES = "View full release notes"
 RELEASE_HISTORY = "Release history"
 VIEW_HISTORY = "View release history"
 NO_HISTORY = "Hermit has not received a list of versions yet. Check for updates first."
+EMPTY_HISTORY = "The signed list was received and verified. It does not contain any version yet."
 HISTORY_HINT = "All versions that the developer has signed, and what is new in them."
 UPDATE_NOW = "Update now"
 REMIND_LATER = "Remind me later"
@@ -1496,6 +1500,13 @@ def update_headline(status: UpdateStatus) -> str:
         UpdateState.WAITING: UPDATE_CLOSING,
         UpdateState.FAILED: UPDATE_FAILED,
     }.get(status.state, UPDATE_AVAILABLE)
+
+
+def history_hint(releases: Sequence[SignedRelease] | None) -> str:
+    """``None`` means that there is no verified list, which is more than an empty one."""
+    if releases is None:
+        return NO_HISTORY
+    return HISTORY_HINT if releases else EMPTY_HISTORY
 
 
 def update_state_text(status: UpdateStatus, channel: Channel) -> str:

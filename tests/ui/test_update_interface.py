@@ -2,7 +2,7 @@
 
 import pytest
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtWidgets import QTextEdit
+from PySide6.QtWidgets import QLabel, QTextEdit
 
 from fakes import OfflineApplication
 from hermit.config.paths import AppPaths
@@ -316,12 +316,21 @@ def test_notes_are_only_text(qtbot):
     assert view.document().blockCount() < 1600
 
 
+def texts(widget):
+    return [label.text() for label in widget.findChildren(QLabel)]
+
+
 def test_history(service, window, qtbot):
     window.open_update_settings()
     page = window.settings_dialog.updates
     page.history_button.click()
-    empty = page.findChild(ReleaseHistoryDialog)
-    assert not empty.versions.isVisible()
+    unknown = page.findChild(ReleaseHistoryDialog)
+    assert not unknown.versions.isVisible() and strings.NO_HISTORY in texts(unknown)
+    unknown.close()
+    service.set(last_success=1.0, history=())
+    page.history_button.click()
+    empty = page.findChildren(ReleaseHistoryDialog)[-1]
+    assert not empty.versions.isVisible() and strings.EMPTY_HISTORY in texts(empty)
     empty.close()
     history = (release(notes="new notes"), release(OLDER, "old notes"))
     service.set(UpdateState.AVAILABLE, release=history[0], history=history)

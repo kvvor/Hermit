@@ -354,7 +354,8 @@ class UpdateService:
             log.info("The new version is signed, but not completely published")
             raise UpdateError(NOT_PUBLISHED)
 
-    def _offer(self, releases: Sequence[SignedRelease]) -> None:
+    def _offer(self, known: Sequence[SignedRelease] | None) -> None:
+        releases = known or ()
         for entry in releases:
             if parse_version(entry.version) <= self._installed:
                 with suppress(OSError):  # Another program reads it. There will be a next time.
@@ -372,7 +373,7 @@ class UpdateService:
         self._publish(
             state=state,
             release=release,
-            history=tuple(releases),
+            history=None if known is None else tuple(known),
             progress=None,
             checks=checks,
             error=None,

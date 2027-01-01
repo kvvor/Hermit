@@ -251,10 +251,11 @@ class ReleaseHistoryDialog(QDialog):
     def __init__(
         self,
         parent: QWidget | None,
-        releases: tuple[SignedRelease, ...],
+        known: tuple[SignedRelease, ...] | None,
         selected: SignedRelease | None = None,
     ) -> None:
         super().__init__(parent)
+        releases = known or ()
         self.setWindowTitle(strings.RELEASE_HISTORY)
         self.setModal(True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -285,9 +286,7 @@ class ReleaseHistoryDialog(QDialog):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(6)
         layout.addWidget(label(strings.RELEASE_HISTORY, "title"))
-        layout.addWidget(
-            label(strings.HISTORY_HINT if releases else strings.NO_HISTORY, "small", wrap=True)
-        )
+        layout.addWidget(label(strings.history_hint(known), "small", wrap=True))
         layout.addSpacing(8)
         layout.addLayout(columns, 1)
         layout.addSpacing(8)

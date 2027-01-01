@@ -171,6 +171,21 @@ def test_no_new_version(desk):
     assert len(status.history) == 2
 
 
+def test_empty_list_is_an_answer(desk):
+    """Before the first signed version, and if all of them were withdrawn."""
+    desk.start()
+    desk.service.settings_changed()
+    time.sleep(0.1)
+    assert desk.status.history is None
+    status = desk.check()
+    assert (status.state, status.check_error) == (UpdateState.IDLE, None)
+    assert status.history == () and status.last_success == desk.clock.now
+    # Without a version, the API is not asked for anything.
+    assert not any(path.startswith("/repos") for path in desk.github.paths())
+    desk.start()
+    wait(lambda: desk.status.history == ())  # The stored copy says the same.
+
+
 def test_channels_of_the_user(desk):
     desk.publish("0.4.0-beta.1", "0.4.1", "0.5.0-alpha.1")
     desk.start()
