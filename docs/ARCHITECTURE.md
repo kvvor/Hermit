@@ -55,6 +55,8 @@ The configuration of a private network never contains anything from the public s
 interface is added by `network/private_interfaces.py` after the start, together with the
 access code, so the password is not written to a file. The listener refuses connections until
 the code is set. `network/membership.py` proves that the other side has the same access data.
+`network/heartbeat.py` lets a member ask the host after a minute of silence. Without an answer for 40 seconds, the
+connection is opened again, because nobody may have said that the other side is gone.
 
 ## Threads
 

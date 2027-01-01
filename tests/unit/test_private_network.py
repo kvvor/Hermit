@@ -20,9 +20,10 @@ from hermit.models.network import (
     TcpStatus,
 )
 from hermit.models.network_profile import ConnectionType, NetworkMode
-from hermit.network import membership, private_interfaces
+from hermit.network import heartbeat, membership, private_interfaces
 from hermit.network.connector import Connector
 from hermit.network.controller import AnnouncePolicy
+from hermit.network.heartbeat import ANSWER_SECONDS, ATTEMPTS, QUIET_SECONDS, Heartbeat
 from hermit.network.membership import CHECK_TIMEOUT, REFRESH_INTERVAL, MembershipCheck
 from hermit.network.network_config import NetworkConfig, PrivateNetwork
 from hermit.network.network_config import render_reticulum_config as render
@@ -209,6 +210,67 @@ def test_answer_verifies_the_network(check):
     assert len(FakeLink.links) == 2
     now = REFRESH_INTERVAL + 2 + CHECK_TIMEOUT
     assert check.poll(connected=True, now=now) is Membership.NOT_VERIFIED
+
+
+@pytest.fixture
+def host(monkeypatch):
+    """The end of a connection that a member sees."""
+    FakeLink.links = []
+    monkeypatch.setattr(heartbeat.RNS, "Link", FakeLink)
+    monkeypatch.setattr(heartbeat.RNS, "Destination", _FakeDestination)
+    return SimpleNamespace(ifac_identity=object(), online=True, heard_at=0.0)
+
+
+def lost_after(beat: Heartbeat, seconds: range) -> int | None:
+    return next((now for now in seconds if beat.is_lost(now)), None)
+
+
+def test_silent_host_is_asked_twice_before_the_connection_is_replaced(host):
+    beat = Heartbeat(host, must_answer=True)
+    assert lost_after(beat, range(int(QUIET_SECONDS))) is None and not FakeLink.links
+    lost = lost_after(beat, range(int(QUIET_SECONDS), 1000))
+    assert lost == QUIET_SECONDS + ATTEMPTS * ANSWER_SECONDS
+    assert len(FakeLink.links) == ATTEMPTS and all(link.closed for link in FakeLink.links)
+    # The new connection begins from the start, and is not blamed for the old one.
+    host.online = False
+    assert not beat.is_lost(lost + 1)
+    host.online, host.heard_at = True, lost + 10.0
+    assert lost_after(beat, range(lost + 10, lost + 10 + int(QUIET_SECONDS))) is None
+
+
+def test_host_that_answers_or_sends_anything_is_left_alone(host):
+    beat = Heartbeat(host, must_answer=True)
+    for now in range(2000):
+        assert not beat.is_lost(now)
+        if FakeLink.links and not FakeLink.links[-1].closed:
+            host.heard_at = now + 0.5
+            FakeLink.links[-1].established(FakeLink.links[-1])
+    assert 20 <= len(FakeLink.links) <= 2000 / QUIET_SECONDS  # Never more than necessary.
+    for now in range(2000, 4000):  # Traffic is enough, and then nobody has to be asked.
+        host.heard_at = now - now % 30
+        asked = len(FakeLink.links)
+        assert not beat.is_lost(now)
+    assert len(FakeLink.links) <= asked + 1
+
+
+def test_one_late_answer_does_not_count_together_with_a_later_silence(host):
+    beat = Heartbeat(host, must_answer=True)
+    first = int(QUIET_SECONDS + ANSWER_SECONDS)
+    assert lost_after(beat, range(first + 2)) is None and len(FakeLink.links) == 2
+    host.heard_at = first + 1.0
+    end = int(first + QUIET_SECONDS + ATTEMPTS * ANSWER_SECONDS)
+    assert lost_after(beat, range(first + 2, end)) is None
+
+
+def test_host_of_another_program_is_only_expected_to_answer_if_it_did_before(host):
+    beat = Heartbeat(host, must_answer=False)
+    assert lost_after(beat, range(1000)) is None
+    assert len(FakeLink.links) <= 1000 / ANSWER_SECONDS / 2
+    beat = Heartbeat(host, must_answer=False)
+    host.heard_at = 1000.0
+    assert not beat.is_lost(1000)  # It is asked at once, so that Hermit learns it early.
+    FakeLink.links[-1].established(FakeLink.links[-1])
+    assert lost_after(beat, range(1001, 2000)) is not None
 
 
 @pytest.mark.parametrize("response", [None, "yes", {}, {"v": 2}, [1]])

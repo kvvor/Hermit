@@ -10,6 +10,7 @@ import logging
 import random
 import socket
 import threading
+import time
 from collections.abc import Callable
 
 import RNS
@@ -46,6 +47,8 @@ class OutboundInterface(TCPClientInterface):
         self._failures = 0
         self._hurry = threading.Event()
         self.hermit_last_error: str | None = None
+        #: When anything was received for the last time, or when the connection was opened.
+        self.heard_at = 0.0
 
     def retry_now(self) -> None:
         """End the pause before the next attempt."""
@@ -89,9 +92,14 @@ class OutboundInterface(TCPClientInterface):
             raise
         self._failures = 0
         self.hermit_last_error = None
+        self.heard_at = time.monotonic()
         self.online, self.writing, self.never_connected = True, False, False
         log.info("Connection established")
         return True
+
+    def process_incoming(self, data: bytes) -> None:
+        self.heard_at = time.monotonic()
+        super().process_incoming(data)
 
     def _pause(self) -> None:
         seconds = RETRY_PAUSES[min(self._failures, len(RETRY_PAUSES) - 1)]

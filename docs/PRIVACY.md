@@ -62,7 +62,8 @@ the connected network, where every node may store it.
 - **Reticulum answers a search for your address.** Somebody who already knows it can ask the network
   for a route. The answer is technically an announcement that is only sent as a reply. Hermit does not
   suppress this, because nobody could write to you otherwise.
-- A connection check in a private network uses the identity of the *network*, not yours.
+- A connection check in a private network uses the identity of the *network*, not yours. A member repeats it when
+  the host was silent for a minute. The host knows anyway who is connected, and nobody else gets it.
 - Addresses that were announced earlier stay known to others for some time.
 
 ### Why others may not reach you

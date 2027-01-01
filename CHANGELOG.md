@@ -29,6 +29,9 @@
 ### Fixed
 
 - Starting and stopping Tor at the same moment could leave a connection that never became ready
+- A member of a private network often did not notice that the host was gone, for example after a power failure or because its
+  Tor program had ended. Hermit showed "connected" for many minutes, and messages were lost in this connection. Now
+  it asks a silent host, notices this in less than two minutes, and connects again
 - If the Tor program was ended while it was starting, for example by a virus scanner, Hermit blamed its configuration and did
   not start it again by itself. Nothing was sent without Tor
 - Hermit could stop reacting when a long conversation was scrolled while messages arrived

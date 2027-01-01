@@ -97,6 +97,7 @@ audited, and it does not promise anonymity.
 | The progress stops for a minute or longer, and goes on later | Some networks let connections of Tor stall. Hermit keeps trying, and nothing is sent directly. Compare with another Internet connection, for example a mobile hotspot |
 | "The Tor program is missing" or "differs" | Unpack Hermit again, and allow the folder `tor` in the virus scanner |
 | Tor is connected, the public node is not | Many nodes do not accept Tor. Try another one, or an onion address |
+| The host has disappeared | Members notice it after less than two minutes and connect again when the host is back |
 | The onion address is not found | The host is off, or was started a moment ago. Wait one or two minutes |
 | Windows asks about the firewall | Not necessary for Tor. Hermit only makes outgoing connections |
 

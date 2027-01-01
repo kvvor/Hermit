@@ -101,7 +101,7 @@ class MembershipCheck:
             due = link is None and now >= self._next_check
         if timed_out:
             log.info("The private network could not be verified")
-            _close(link)
+            close_link(link)
         elif due:
             self._start(now)
 
@@ -131,7 +131,7 @@ class MembershipCheck:
                         log.info("The private network is verified")
                     self._link, self._verified, self._failures = None, True, 0
                     self._next_check = time.monotonic() + REFRESH_INTERVAL
-        _close(link)
+        close_link(link)
 
     def _reset(self) -> None:
         with self._lock:
@@ -140,14 +140,14 @@ class MembershipCheck:
             self._failures = 0
             self._next_check = 0.0
         if link is not None:
-            _close(link)
+            close_link(link)
 
 
 def _answer(path, data, request_id, link_id, remote_identity, requested_at) -> dict[str, int]:
     return {"v": PROTOCOL_VERSION}
 
 
-def _close(link: RNS.Link) -> None:
+def close_link(link: RNS.Link) -> None:
     try:
         link.teardown()
     except Exception as exc:  # noqa: BLE001 - the link may already be closed by its other side

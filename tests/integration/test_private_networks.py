@@ -1,9 +1,10 @@
 """Private networks with real Reticulum processes on the loopback interface."""
 
+import contextlib
 import time
 
 import pytest
-from nodes import AgentError, stored_messages
+from nodes import AgentError, Relay, stored_messages
 
 from conftest import NETWORK_ID, PASSWORD
 
@@ -134,6 +135,28 @@ def test_public_client_cannot_use_a_private_host(private, public, hub):
     assert status["host"]["members"] == 0 and status["membership"] == "unknown"
     assert alice.received() == []
     assert not alice.call("messaging.route_info", stranger.address)["identity_known"]
+
+
+def test_member_notices_a_host_that_disappears_without_a_word(private):
+    """Nobody closes the connection, like after a power failure or sometimes with Tor."""
+    private.host("a")
+    alice = private.start("a")
+    alice.wait_status(address_ready=True)
+    with contextlib.closing(Relay(private.port)) as relay:
+        private.join("b", port=relay.port)
+        bob = private.start("b", "--quiet", 2)
+        bob.wait_status(membership="verified", address_ready=True)
+        time.sleep(10)  # A quiet host that answers is left alone.
+        assert "does not answer any more" not in bob.log()
+        assert bob.status()["tcp"]["state"] == "connected"
+
+        relay.freeze()
+        bob.until("network_status", lambda s: s["tcp"]["state"] != "connected", timeout=20)
+        bob.wait_status(membership="verified", timeout=60)
+        bob.add_contact("Alice", alice.address)
+        bob.wait_delivery(bob.send(alice.address, "I am back"), timeout=60)
+        assert alice.wait_message("I am back")["peer_address"] == bob.address
+        assert bob.log().count("does not answer any more") == 1
 
 
 def test_failure_of_the_host_never_leads_to_another_network(private, tmp_path):

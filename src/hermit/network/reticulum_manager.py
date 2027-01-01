@@ -21,6 +21,7 @@ from hermit.models.tor import OnionState, OnionStatus, TorStatus
 from hermit.network import gate, rns_compat
 from hermit.network.connector import Connector
 from hermit.network.gate import HostDecisions, HostGate
+from hermit.network.heartbeat import Heartbeat
 from hermit.network.lan_devices import find_lan_devices
 from hermit.network.membership import MembershipCheck
 from hermit.network.network_config import (
@@ -119,6 +120,7 @@ class ReticulumManager:
         self._tor_interface: OutboundInterface | None = None
         self._service: OnionService | None = None
         self._membership: MembershipCheck | None = None
+        self._heartbeat: Heartbeat | None = None
         self._joining = JoinStatus()
         self._refusal: Admission | None = None
         self._next_host_attempt = 0.0
@@ -177,6 +179,9 @@ class ReticulumManager:
         """Do what has to be done repeatedly while the network runs."""
         self.check_isolation()
         private = self._config.private
+        if self._heartbeat is not None and self._heartbeat.is_lost():
+            log.info("The host does not answer any more. The connection is opened again")
+            self._drop_connections()
         if private is None or self._private_interface is not None:
             return
         if private.is_host:
@@ -207,10 +212,13 @@ class ReticulumManager:
 
     def reconnect(self) -> None:
         """Replace connections that cannot have survived, for example a sleep of the computer."""
+        self._drop_connections()
+        self.retry()
+
+    def _drop_connections(self) -> None:
         for interface in (self._tor_interface, self._private_interface):
             if isinstance(interface, OutboundInterface):
                 interface.drop_connection()
-        self.retry()
 
     # --- Tor --------------------------------------------------------------------------------------
 
@@ -270,6 +278,10 @@ class ReticulumManager:
         self._private_interface = interface
         self.check_isolation()
         self._membership = self._membership_check()
+        if isinstance(interface, OutboundInterface):
+            # Only Hermit can let in single members, so this host knows the question.
+            is_hermit = private.access is AccessMode.MEMBERS
+            self._heartbeat = Heartbeat(interface, must_answer=is_hermit)
         is_added.set()
 
     def _membership_check(self) -> MembershipCheck:

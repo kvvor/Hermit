@@ -26,7 +26,7 @@ from hermit.application import HermitApplication
 from hermit.config.paths import AppPaths
 from hermit.core.errors import HermitError, UpdateError
 from hermit.models.network_profile import NetworkMode, Transport
-from hermit.network import guard
+from hermit.network import guard, heartbeat
 from hermit.network.network_config import NetworkConfig
 from hermit.network.private_interfaces import is_protected
 from hermit.network.update_transport import UpdateTransport
@@ -132,8 +132,11 @@ def main() -> int:
     parser.add_argument("--tcp", type=int, help="connect the public profile to this local port")
     parser.add_argument("--window", action="store_true", help="open the real main window")
     parser.add_argument("--saved", action="store_true", help="use the saved network settings")
+    parser.add_argument("--quiet", type=float, help="ask a host that is silent for so many seconds")
     arguments = parser.parse_args()
 
+    if arguments.quiet is not None:
+        heartbeat.QUIET_SECONDS = heartbeat.ANSWER_SECONDS = arguments.quiet
     protection.install()
     app = HermitApplication(AppPaths.resolve(arguments.data_dir), log_to_file=True, debug=True)
     Inspection.app = app

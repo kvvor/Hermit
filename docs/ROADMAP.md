@@ -21,7 +21,8 @@ Nothing here is promised, and none of it is part of the current version.
 - Several networks at the same time, with one process for each
 - Transfer of the ownership of a group
 - Bridges for Tor, for places where Tor is blocked
-- An own check that notices a dead connection through Tor sooner
+- The same check in the other direction: a host still counts a member who has disappeared without closing the
+  connection, until the system or Tor ends it. Public nodes are not checked either, because they do not know the question
 - QR codes with a camera
 
 ## Later

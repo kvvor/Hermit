@@ -182,8 +182,9 @@ for name in ("alice", "bob"):
     Step "the Tor program of Alice was ended by force, and Hermit has noticed it"
     [void](Wait-Safely "alice" "Private Onion Network*")
     if ((Get-Tor "alice").ProcessId -eq $alicesTor.ProcessId) { throw "FAILED: Tor was not replaced" }
-    # The Tor program of Bob can take minutes to notice that the old connection is dead. A message
-    # that is sent before that ends as "Delivery status unknown", and is not sent again by itself.
+    # The Tor program of Bob often does not learn that the old connection is dead. Hermit asks a silent
+    # host after a minute, see network\heartbeat.py. A message that is sent before that ends as "Delivery
+    # status unknown", and is not sent again by itself.
     [void](Wait-Safely "alice" "*1 member connected*" 240)
     Send-Text "bob" "Still there?"
     [void](Wait-Safely "alice" "*Still there[?]" 240)

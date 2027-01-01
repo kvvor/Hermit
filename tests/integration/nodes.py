@@ -90,13 +90,15 @@ class Hub:
 
 
 class Relay:
-    """Passes a TCP connection on. The test can end it, as a restarted router or Tor does."""
+    """Passes a TCP connection on. The test can end it, as a restarted router or Tor does, or let
+    it die without a word, as a computer that was switched off."""
 
     def __init__(self, target: int) -> None:
         self._target = target
         self._server = socket.create_server(("127.0.0.1", 0))
         self.port = self._server.getsockname()[1]
         self._sockets: list[socket.socket] = []
+        self._dead: set[socket.socket] = set()
         threading.Thread(target=self._accept, daemon=True).start()
 
     def _accept(self) -> None:
@@ -113,14 +115,18 @@ class Relay:
                 for ends in ((visitor, host), (host, visitor)):
                     threading.Thread(target=self._pass_on, args=ends, daemon=True).start()
 
-    @staticmethod
-    def _pass_on(source: socket.socket, target: socket.socket) -> None:
+    def _pass_on(self, source: socket.socket, target: socket.socket) -> None:
         with contextlib.suppress(OSError):
             while data := source.recv(65536):
-                target.sendall(data)
+                if source not in self._dead:
+                    target.sendall(data)
         for end in (source, target):
             with contextlib.suppress(OSError):
                 end.shutdown(socket.SHUT_RDWR)
+
+    def freeze(self) -> None:
+        """The present connections stay open, but nothing arrives any more. New ones work."""
+        self._dead |= set(self._sockets)
 
     def cut(self) -> None:
         """End the present connections. New ones are accepted."""
