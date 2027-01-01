@@ -28,9 +28,10 @@ What is special about the first version with updates, `0.3.1-alpha.1`:
 
 - No published version can update to it, because 0.3.0 has no updates. Step 10 is therefore only possible with the version after
   it. Until then, nobody has shown that an update from GitHub works.
-- The first run of the workflow *Build for Windows* was refused by the release check, see
-  [TESTING.md](TESTING.md#correction-after-the-first-build-on-github). *Release* uses the same build, and has never run. Repeat
-  the build by hand before you push the tag: `gh workflow run build-windows.yml --ref main`. It publishes nothing.
+- The workflow *Build for Windows* passed on 2027-01-01, after a correction, see
+  [TESTING.md](TESTING.md#correction-after-the-first-build-on-github). *Release* uses the same build, but has never run itself. If
+  something else than documents has changed since then, repeat the build by hand before you push the tag:
+  `gh workflow run build-windows.yml --ref main`. It publishes nothing.
 - The signature in `timestamp.json` ends on 2027-03-01. Signing a version renews it. Otherwise renew it before that day.
 
 ## Every release

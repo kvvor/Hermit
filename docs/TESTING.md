@@ -354,7 +354,7 @@ What these tests do not show:
 | Not tested | |
 |---|---|
 | **An update from the real GitHub with a real signature** | NOT RUN. It needs two signed versions, and there is none. Until an existing copy has installed the next version, nobody has shown that production updates work |
-| The workflow *Build for Windows* | FAILED in its first run, and was corrected. See the next section |
+| The workflow *Build for Windows* | FAILED in its first run, and passed after a correction. See the next section |
 | The workflows *Release* and *Renew the list of versions* | NOT RUN on GitHub. They have never been started |
 | A start of Tor that always works | In one of five runs of `packaged_tor_test.ps1`, Tor did not build its first circuit for six minutes, while another Tor on the same computer was connected after seven seconds. Hermit showed "blocked", and nothing was sent. The reason is not known. Two other runs failed because of the last correction above, and because other tests with Tor ran at the same time. The two after that passed |
 | Two computers, a real firewall, routers | NOT RUN. Everything ran on one computer |
@@ -392,7 +392,10 @@ Built again from commit `5e6ab9d`. The source code of the program is the same as
 | `tools\build_windows.ps1 -Release` in the normal folder | PASSED |
 | `packaged_test.ps1` with the new build | PASSED, without the check of the read receipt |
 | `packaged_github_test.ps1 Direct` with the new build | PASSED |
-| *Build for Windows* on GitHub with the correction | NOT RUN. The commit was not pushed yet |
+| *Build for Windows* on GitHub with the correction, commit `8b4d313`, [run 53125683075](https://github.com/kvvor/Hermit/actions/runs/53125683075) | PASSED, up to the start of the unpacked program |
+| – its archive, downloaded and checked here | PASSED. The same files as in the local build, and six empty files of `pip`. It is not signed |
+| – `packaged_test.ps1` with the program from this archive | PASSED, without the check of the read receipt |
+| Automated tests on GitHub with the same commit, [run 53125683085](https://github.com/kvvor/Hermit/actions/runs/53125683085) | PASSED. Windows 1406, 4 skipped, and network tests 38, one skipped. Ubuntu 1400, 10 skipped, and network tests 38, one skipped |
 
 ## Results for 0.3.0-alpha.1
 
