@@ -218,6 +218,9 @@ the delivery, and the other program must show nothing about receipts or groups.
 
 ## Results for 0.3.1-alpha.1
 
+Three rounds of tests belong to this version: the development on 2026-12-28, the corrections after the first run on GitHub, and the
+release candidate of 2027-01-01. **The last one counts**, see "Release candidate of 2027-01-01" below.
+
 Tested on 2026-12-28 with Windows 11 (build 26300), Python 3.12.10, RNS 1.6.2, LXMF 1.3.2, PySide6 6.12.1, python-tuf 7.0.1 and
 Tor 0.4.9.18, on **one** computer. "Local GitHub" means the HTTPS server of the tests on this computer.
 
@@ -244,11 +247,11 @@ Tor 0.4.9.18, on **one** computer. "Local GitHub" means the HTTPS server of the 
 | `Hermit.exe`: `packaged_tor_test.ps1` with real Tor | PASSED |
 | Download code with the real GitHub, directly: redirect to the storage server, continuation in the middle of a file | PASSED, with a small file of a public project |
 | Release archive: contents, checksums, no private files | PASSED |
-| **An update from the real GitHub, with a real signature of the owner** | NOT RUN. The keys do not exist yet, the repository is private, and no version was published |
+| **An update from the real GitHub, with a real signature of the owner** | NOT RUN. The keys did not exist yet. For the present state see below |
 | The new workflows for the build, the signature and the release on GitHub | NOT RUN. The rules that they must follow are checked by a test |
 | Power failure during an update | NOT RUN. Interrupted updates were simulated at every step |
 | Two computers, one of them with version 0.3.0 | NOT RUN, only one computer was available. The text for older versions was tested automatically |
-| Read receipts of the packaged program on a visible screen | NOT RUN with this version. The network tests check receipts |
+| Read receipts of the packaged program on a visible screen | NOT RUN on this day. See below |
 | Sideband, MeshChatX and other LXMF programs | NOT RUN |
 | Leak test with a packet capture | NOT RUN. The tables of Windows were checked, as for version 0.3.0 |
 | Screen reader, used by a person | NOT RUN |
@@ -294,8 +297,70 @@ For every correction there is a test that fails without it.
 | Windows: Tor tests with real processes and real Tor (6) | PASSED. In a run before, at the same time as the network tests, the group of three failed once. The reason was not recorded |
 | Linux container: `pytest -m "not network"`, one after the other on two processors, twice | PASSED (1374). 6 tests need Windows or the files of Tor |
 | Linux container: `pytest -m network`, three times | PASSED (37). The test of a local network needs an adapter with IPv6. It has passed separately with one |
-| The corrected version on GitHub | NOT RUN. It was not pushed |
-| `Hermit.exe` with the corrections | NOT RUN. No new build was made |
+| The corrected version on GitHub, commit `e186096`, [run 53027105168](https://github.com/kvvor/Hermit/actions/runs/53027105168) on 2026-12-31 | PASSED, on both systems |
+| – Windows, 17 minutes | 1378 unit and interface tests passed, 2 skipped. Network tests 38 of 38 |
+| – Ubuntu, 11 minutes | 1374 unit and interface tests passed, 6 skipped. Network tests 38 of 38, for the first time on GitHub |
+| – the same commit on `main`, run 53031273843 | PASSED |
+| `Hermit.exe` with the corrections | See the next section |
+
+### Release candidate of 2027-01-01
+
+Built from commit `b6dc020` with `tools\build_windows.ps1 -Release`. The commits after `e186096` exist only on this computer, and were
+not tested on GitHub. "Packaged" means `Hermit.exe` and `HermitUpdater.exe` from `dist\Hermit`, which are byte by byte the files
+of the archive.
+
+| Test | Result |
+|---|---|
+| Unit tests (1064) and interface tests (324), on Windows | PASSED. One more test is only for other systems |
+| Network tests with real RNS and LXMF over loopback TCP (39) | PASSED |
+| Tor tests with real processes and real Tor (6) | PASSED |
+| A build in a fresh clone with packages from `requirements-lock.txt`, as GitHub does it (commit `de79177`) | PASSED. The same program, apart from time stamps and lists of `pip` |
+| The unpacked archive in a new folder, without Python and with the `PATH` of Windows only | PASSED. Only libraries of the archive and of Windows are loaded, and one of the virus scanner |
+| `packaged_test.ps1`, on the visible screen | PASSED, with the read receipt |
+| – with a profile in the format of version 0.1, that the build 0.3.0 has used before | PASSED. The databases were converted, and the identity is the same |
+| `packaged_tor_test.ps1`, on the visible screen | PASSED, with the QR code |
+| Public network: two packaged programs, announcement, message, delivery, reply, through an own Reticulum node | PASSED |
+| – the same once through the public node rmap.world:4242, without a name, only between these two programs | PASSED |
+| `packaged_update_test.ps1`: search, interrupted download, installation, data afterwards, changed archive, rollback | PASSED, with a local GitHub and keys of the test |
+| `packaged_test.ps1` with the program that has updated itself | PASSED, without the check of the read receipt |
+| A host that is silent without closing the connection, through real Tor | PASSED. The Tor program of the host was suspended. The member noticed it after 93 seconds, and was connected again when the host was back |
+| Release archive: contents, also inside of both programs, libraries, keys, checksums | PASSED |
+
+**The real list of versions on GitHub.** The release `update-metadata` was only read.
+
+| Test | Result |
+|---|---|
+| `root.json` in `Hermit.exe`, in `HermitUpdater.exe` and on GitHub is the committed one | PASSED |
+| Signatures, hashes, sizes, versions and dates, calculated again with other code than the one of Hermit | PASSED. The list is version 1 and empty |
+| A changed, unsigned, wrongly signed, missing or expired file is refused, with copies on this computer | PASSED |
+| Packaged, directly: nothing is asked before the answer of the user, then only port 443. The stored list is the published one | PASSED |
+| Packaged: automatic check, and the history of an empty list | PASSED |
+| Packaged, through Tor: `Hermit.exe` itself has no connection to another computer | PASSED |
+| Packaged, kill switch: the Tor program is ended again and again during a check, or is missing | PASSED. Hermit waits, and recovers when Tor is back |
+| Packaged, private network: asks only with the permission, and through Tor. Local network: never asks | PASSED |
+
+Found by these tests, and corrected. For each of them there is a test that fails without the correction:
+
+- **The release tools accepted a version without the key of the project.** It could have been signed and published, and would never have
+  been able to update itself.
+- **The release history said that no list had been received**, although the empty list was verified.
+- **Tor was not started again** if it was ended while it was starting. Hermit blamed the configuration. Nothing was sent without Tor.
+- **A member did not notice that the host was gone**, if nobody closed the connection. In one run, Bob saw "connected" for more than
+  eight minutes, and the test failed. In earlier runs, it had taken between half a minute and three minutes.
+
+What these tests do not show:
+
+| Not tested | |
+|---|---|
+| **An update from the real GitHub with a real signature** | NOT RUN. It needs two signed versions, and there is none. Until an existing copy has installed the next version, nobody has shown that production updates work |
+| The workflows *Build for Windows*, *Release* and *Renew the list of versions* | NOT RUN on GitHub. They have never been started |
+| A start of Tor that always works | In one of five runs of `packaged_tor_test.ps1`, Tor did not build its first circuit for six minutes, while another Tor on the same computer was connected after seven seconds. Hermit showed "blocked", and nothing was sent. The reason is not known. Two other runs failed because of the last correction above, and because other tests with Tor ran at the same time. The two after that passed |
+| Two computers, a real firewall, routers | NOT RUN. Everything ran on one computer |
+| Power failure during an update | NOT RUN. Interrupted updates are simulated at every step |
+| Windows 10, other versions of Windows, a computer without the developer tools | NOT RUN |
+| Sideband, MeshChatX and other LXMF programs | NOT RUN |
+| Leak test with a packet capture | NOT RUN. The tables of Windows were read about 100 times per second |
+| Screen reader, used by a person | NOT RUN |
 
 ## Results for 0.3.0-alpha.1
 

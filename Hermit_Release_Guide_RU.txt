@@ -157,6 +157,12 @@
      powershell -ExecutionPolicy Bypass -File tools\packaged_test.ps1
      powershell -ExecutionPolicy Bypass -File tools\packaged_tor_test.ps1
 
+И проверка, что сборка читает настоящий список версий на GitHub, напрямую и
+через Tor. Она ничего не меняет и ключей не требует:
+
+     powershell -ExecutionPolicy Bypass -File tools\packaged_github_test.ps1 Direct
+     powershell -ExecutionPolicy Bypass -File tools\packaged_github_test.ps1 Tor
+
 
 5. ФАЙЛЫ ВЫПУСКА
 ----------------
